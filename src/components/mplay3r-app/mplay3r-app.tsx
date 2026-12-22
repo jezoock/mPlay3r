@@ -463,23 +463,38 @@ export class MPlay3rApp {
       return [];
     }
 
-    const audioInputs: TrackInput[] = [];
-    for (const file of files) {
-      if (isPlaylistFilename(file.name)) {
-        const text = await file.text();
-        const parsed = parsePlaylistContent(text, file.name);
-        audioInputs.push(...parsed);
-      } else if (isAudioFilename(file.name) || file.type.startsWith('audio/')) {
-        const meta = await extractLocalFileMetadata(file);
-        const url = URL.createObjectURL(file);
-        audioInputs.push({
-          src: url,
+    const readInputs = async (file: File): Promise<TrackInput[]> => {
+      // `#` and `?` are part of a file name: they must not hide its extension.
+      const name = file.name.replace(/[#?]/g, '_');
+      if (isPlaylistFilename(name)) {
+        return parsePlaylistContent(await file.text(), name);
+      }
+      if (!isAudioFilename(name) && !file.type.startsWith('audio/')) {
+        return [];
+      }
+      const meta = await extractLocalFileMetadata(file);
+      return [
+        {
+          src: URL.createObjectURL(file),
           title: meta.title,
           artist: meta.artist,
           album: meta.album,
           format: meta.format,
+          fileName: file.name,
           isObjectUrl: true,
-        });
+        },
+      ];
+    };
+
+    // Files are read a few at a time, in order; an unreadable one is skipped.
+    const batchSize = 6;
+    const audioInputs: TrackInput[] = [];
+    for (let start = 0; start < files.length; start += batchSize) {
+      const results = await Promise.allSettled(files.slice(start, start + batchSize).map(readInputs));
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          audioInputs.push(...result.value);
+        }
       }
     }
 

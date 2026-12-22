@@ -14,6 +14,8 @@ export interface Track {
   format?: string;
   /** Native filesystem path when running in the Tauri desktop shell. */
   filePath?: string;
+  /** Original name of a local file, written to exported playlists instead of its `blob:` address. */
+  fileName?: string;
   /** True when `src` was created with URL.createObjectURL and should be revoked on cleanup. */
   isObjectUrl?: boolean;
 }
@@ -27,6 +29,7 @@ export interface TrackInput {
   duration?: number;
   format?: string;
   filePath?: string;
+  fileName?: string;
   isObjectUrl?: boolean;
 }
 

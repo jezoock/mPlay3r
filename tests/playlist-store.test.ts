@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { PlaylistStore } from '../src/core/playlist-store';
+import type { TrackInput } from '../src/core/types';
 
 describe('PlaylistStore', () => {
   it('adds tracks, tracks current selection, and filters by query', () => {
@@ -94,7 +95,7 @@ describe('PlaylistStore', () => {
     assert.equal(store.getCurrentTrack(), null);
   });
 
-  it('visits every track once in shuffle mode and preserves filtered-out tracks on reorder', () => {
+  it('visits every track once in shuffle mode and leaves filtered-out tracks in place on reorder', () => {
     const store = new PlaylistStore();
     store.addTracks([
       { id: '1', src: '1.mp3', title: 'Alpha' },
@@ -118,12 +119,57 @@ describe('PlaylistStore', () => {
     assert.equal(visited.size, 4);
     assert.equal(store.next(true).action, 'stop');
 
-    // Partial reorder (e.g. while filtered) keeps omitted tracks at the end in relative order.
+    // Partial reorder (e.g. while filtered) only shuffles the cited tracks among their own positions.
     store.setShuffle(false);
     store.reorderByIds(['4', '2']);
     assert.deepEqual(
       store.getTracks().map(t => t.id),
-      ['4', '2', '1', '3'],
+      ['1', '4', '3', '2'],
     );
+  });
+
+  it('reorders filtered tracks in place and keeps the current track', () => {
+    const store = new PlaylistStore();
+    store.addTracks(['hide1', 'ZZ1', 'hide2', 'ZZ2', 'hide3'].map(id => ({ id, src: `${id}.mp3`, title: id })));
+    store.selectTrack('ZZ1');
+
+    assert.equal(store.reorderByIds(['ZZ2', 'ZZ1', 'unknown', 'ZZ2']), true);
+
+    assert.deepEqual(
+      store.getTracks().map(t => t.id),
+      ['hide1', 'ZZ2', 'hide2', 'ZZ1', 'hide3'],
+    );
+    assert.equal(store.getCurrentTrack()?.id, 'ZZ1');
+    assert.equal(store.getCurrentIndex(), 3);
+  });
+
+  it('keeps usable tracks when others carry wrong types', () => {
+    const store = new PlaylistStore();
+    const inputs = [
+      { src: 'a.wav', title: 1999, artist: 2000, album: 1, format: 3, id: 4 },
+      null,
+      { title: 'no source' },
+      { src: 'b.wav', title: {}, filePath: false, fileName: 5 },
+    ] as unknown as TrackInput[];
+
+    const added = store.addTracks(inputs);
+
+    assert.deepEqual(
+      added.map(t => [t.title, t.artist, t.album, t.format]),
+      [
+        ['1999', '2000', '1', '3'],
+        ['b', undefined, undefined, 'WAV'],
+      ],
+    );
+    assert.equal(added[0].id, '4');
+    assert.equal(added[1].fileName, '5');
+    assert.equal(added[1].filePath, undefined);
+  });
+
+  it('derives title and format from a native path containing "#"', () => {
+    const store = new PlaylistStore();
+    const [track] = store.addTracks([{ src: 'mplay3r://localhost/x', filePath: '/music/Song #1.mp3' }]);
+    assert.equal(track.title, 'Song #1');
+    assert.equal(track.format, 'MP3');
   });
 });

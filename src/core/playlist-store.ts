@@ -1,4 +1,4 @@
-import { parseFilenameMetadata } from './metadata';
+import { parseFilenameMetadata, parseLocalFilenameMetadata } from './metadata';
 import type { RepeatMode, Track, TrackInput } from './types';
 
 let trackSequence = 0;
@@ -6,6 +6,26 @@ let trackSequence = 0;
 function generateTrackId(): string {
   trackSequence += 1;
   return `mp-trk-${Date.now().toString(36)}-${trackSequence}`;
+}
+
+const TEXT_FIELDS = ['id', 'src', 'title', 'artist', 'album', 'format', 'filePath', 'fileName'] as const;
+
+/**
+ * Checks one entry coming from outside (JSON attribute, plugin, saved state): numbers become text and other
+ * wrong types are dropped. Returns `null` when the entry has no usable `src`.
+ */
+export function normalizeTrackInput(input: unknown): TrackInput | null {
+  if (!input || typeof input !== 'object') {
+    return null;
+  }
+  const entry = { ...(input as Record<string, unknown>) };
+  for (const field of TEXT_FIELDS) {
+    const value = entry[field];
+    if (value !== undefined && typeof value !== 'string') {
+      entry[field] = typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined;
+    }
+  }
+  return typeof entry.src === 'string' && entry.src.trim() ? (entry as unknown as TrackInput) : null;
 }
 
 export interface NavigationResult {
@@ -70,11 +90,12 @@ export class PlaylistStore {
 
   addTracks(inputs: readonly TrackInput[]): Track[] {
     const added: Track[] = [];
-    for (const input of inputs) {
-      if (!input?.src) {
+    for (const raw of inputs) {
+      const input = normalizeTrackInput(raw);
+      if (!input) {
         continue;
       }
-      const fallback = parseFilenameMetadata(input.filePath || input.src);
+      const fallback = input.filePath ? parseLocalFilenameMetadata(input.filePath) : parseFilenameMetadata(input.src);
       const track: Track = {
         id: input.id || generateTrackId(),
         src: input.src,
@@ -84,6 +105,7 @@ export class PlaylistStore {
         duration: typeof input.duration === 'number' && Number.isFinite(input.duration) && input.duration >= 0 ? input.duration : undefined,
         format: input.format || fallback.format,
         filePath: input.filePath,
+        fileName: input.fileName,
         isObjectUrl: input.isObjectUrl,
       };
       this.tracks.push(track);
@@ -150,24 +172,20 @@ export class PlaylistStore {
     }
     const currentId = this.getCurrentTrack()?.id;
     const byId = new Map(this.tracks.map(track => [track.id, track]));
-    const reordered: Track[] = [];
+    const cited: Track[] = [];
     const seen = new Set<string>();
 
     for (const id of orderedIds) {
       const track = byId.get(id);
       if (track && !seen.has(id)) {
-        reordered.push(track);
+        cited.push(track);
         seen.add(id);
       }
     }
-    // Preserve any tracks hidden by a search filter at the end in their original relative order.
-    for (const track of this.tracks) {
-      if (!seen.has(track.id)) {
-        reordered.push(track);
-      }
-    }
+    // The cited tracks share out the positions they held; the others (hidden by a search filter) do not move.
+    let next = 0;
+    this.tracks = this.tracks.map(track => (seen.has(track.id) ? cited[next++] : track));
 
-    this.tracks = reordered;
     this.currentIndex = currentId ? this.tracks.findIndex(track => track.id === currentId) : this.tracks.length > 0 ? 0 : -1;
     if (this.shuffle) {
       this.rebuildShuffleOrder(this.currentIndex);

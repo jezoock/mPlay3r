@@ -33,7 +33,7 @@ fn default_bind_address() -> String {
     "0.0.0.0".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanShareServerStatus {
     pub running: bool,
@@ -42,19 +42,6 @@ pub struct LanShareServerStatus {
     pub port: Option<u16>,
     pub folder_count: usize,
     pub track_count: usize,
-}
-
-impl Default for LanShareServerStatus {
-    fn default() -> Self {
-        Self {
-            running: false,
-            url: None,
-            server_name: None,
-            port: None,
-            folder_count: 0,
-            track_count: 0,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]

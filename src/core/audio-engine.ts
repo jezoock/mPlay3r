@@ -21,6 +21,13 @@ export const MIN_PLAYBACK_RATE = 0.5;
 /** Maximum supported audio playback rate (2.0×). */
 export const MAX_PLAYBACK_RATE = 2;
 
+const MEDIA_ERROR_MESSAGES: Record<number, string> = {
+  1: 'Audio playback aborted.',
+  2: 'Network error while loading audio.',
+  3: 'Audio decoding failed.',
+  4: 'Audio format or source is not supported.',
+};
+
 /** Converts gain in decibels to linear Web Audio gain multiplier. */
 export function dbToLinearGain(db: number): number {
   return Math.pow(10, clamp(db, EQ_MIN_DB, EQ_MAX_DB) / 20);
@@ -60,6 +67,15 @@ export class AudioEngine {
 
   private currentSrc = '';
   private webAudioConnected = false;
+
+  /** Number of the latest playback request: a `play()` call that no longer holds it must not touch the state. */
+  private playRequestId = 0;
+  /** Whether playback is wanted, i.e. `play()` was called and neither pause, stop, a new source nor an error followed. */
+  private playRequested = false;
+  /** Set when a failed `play()` already reported the media error, whose `error` event is still to come. */
+  private mediaErrorReported = false;
+  private destroyed = false;
+  private audioListeners: Array<[type: string, listener: () => void]> = [];
 
   constructor(callbacks: AudioEngineCallbacks = {}, deps: AudioEngineDeps = {}) {
     this.callbacks = callbacks;
@@ -138,6 +154,11 @@ export class AudioEngine {
   }
 
   loadSource(src: string): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.cancelPlayRequest();
+    this.mediaErrorReported = false;
     this.currentSrc = src;
     // Request CORS headers for cross-origin streams so Web Audio EQ/Analyser remain active.
     if (/^https?:/i.test(src)) {
@@ -155,38 +176,48 @@ export class AudioEngine {
     if (src && src !== this.currentSrc) {
       this.loadSource(src);
     }
-    if (!this.currentSrc) {
+    if (!this.currentSrc || this.destroyed) {
       return;
     }
+    this.playRequestId += 1;
+    this.playRequested = true;
+    const requestId = this.playRequestId;
 
     this.ensureWebAudioGraph();
     if (this.audioContext && this.audioContext.state === 'suspended') {
-      try {
-        await this.audioContext.resume();
-      } catch {
-        // Browser may still play via HTMLAudioElement even if resume rejects.
-      }
+      // Not awaited: when autoplay is refused, resume() stays pending and would hide the NotAllowedError of audio.play().
+      // The media element may still play even if resume() rejects.
+      this.audioContext.resume().catch(() => undefined);
     }
 
     this.applyPlaybackRate();
     try {
       await this.audio.play();
-      this.setStatus('playing');
+      if (requestId === this.playRequestId) {
+        this.setStatus('playing');
+      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to start audio playback.';
-      this.setStatus('error');
-      this.callbacks.onError?.(message);
+      // AbortError only means that a pause or another load interrupted the request.
+      if (requestId !== this.playRequestId || (error as { name?: string } | null)?.name === 'AbortError') {
+        return;
+      }
+      const mediaMessage = this.getMediaErrorMessage();
+      this.mediaErrorReported = mediaMessage !== undefined;
+      this.reportError(mediaMessage ?? (error instanceof Error ? error.message : 'Unable to start audio playback.'));
     }
   }
 
   pause(): void {
+    const wasRequested = this.playRequested;
+    this.cancelPlayRequest();
     this.audio.pause();
-    if (this.status === 'playing' || this.status === 'loading') {
+    if (wasRequested || this.status === 'playing' || this.status === 'loading') {
       this.setStatus('paused');
     }
   }
 
   stop(): void {
+    this.cancelPlayRequest();
     this.audio.pause();
     try {
       this.audio.currentTime = 0;
@@ -210,6 +241,9 @@ export class AudioEngine {
   }
 
   setVolume(volume: number): number {
+    if (!Number.isFinite(volume)) {
+      return this.volume;
+    }
     this.volume = clamp(volume, 0, 1);
     if (this.volume > 0 && this.muted) {
       this.muted = false;
@@ -229,6 +263,9 @@ export class AudioEngine {
   }
 
   setBalance(balance: number): number {
+    if (!Number.isFinite(balance)) {
+      return this.balance;
+    }
     this.balance = clamp(balance, -1, 1);
     this.applyGainAndPan();
     return this.balance;
@@ -249,6 +286,9 @@ export class AudioEngine {
   }
 
   setPreamp(db: number): EqualizerState {
+    if (!Number.isFinite(db)) {
+      return this.getEqualizerState();
+    }
     this.equalizer.preamp = clamp(db, EQ_MIN_DB, EQ_MAX_DB);
     this.equalizer.preset = this.detectMatchingPreset();
     this.applyEqualizer();
@@ -256,7 +296,7 @@ export class AudioEngine {
   }
 
   setEqBand(index: number, db: number): EqualizerState {
-    if (index >= 0 && index < EQ_FREQUENCIES.length) {
+    if (index >= 0 && index < EQ_FREQUENCIES.length && Number.isFinite(db)) {
       this.equalizer.bands[index] = clamp(db, EQ_MIN_DB, EQ_MAX_DB);
       this.equalizer.preset = this.detectMatchingPreset();
       this.applyEqualizer();
@@ -280,11 +320,13 @@ export class AudioEngine {
     if (typeof state.enabled === 'boolean') {
       this.equalizer.enabled = state.enabled;
     }
-    if (typeof state.preamp === 'number') {
+    if (typeof state.preamp === 'number' && Number.isFinite(state.preamp)) {
       this.equalizer.preamp = clamp(state.preamp, EQ_MIN_DB, EQ_MAX_DB);
     }
     if (Array.isArray(state.bands) && state.bands.length === EQ_FREQUENCIES.length) {
-      this.equalizer.bands = state.bands.map(val => clamp(val, EQ_MIN_DB, EQ_MAX_DB));
+      this.equalizer.bands = state.bands.map((val, i) =>
+        Number.isFinite(val) ? clamp(val, EQ_MIN_DB, EQ_MAX_DB) : this.equalizer.bands[i],
+      );
     }
     this.equalizer.preset = state.preset || this.detectMatchingPreset();
     this.applyEqualizer();
@@ -295,8 +337,21 @@ export class AudioEngine {
     return this.applyEqPreset('flat');
   }
 
+  /** Releases every resource. Final: nothing is emitted from here on, and the engine cannot play again. */
   destroy(): void {
-    this.stop();
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    this.cancelPlayRequest();
+    this.callbacks = {};
+    for (const [type, listener] of this.audioListeners) {
+      this.audio.removeEventListener?.(type, listener);
+    }
+    this.audioListeners = [];
+    this.status = 'stopped';
+    this.audio.pause();
+    // An empty source releases the media, but also raises an `error` event: the listeners must be gone by now.
     this.audio.src = '';
     try {
       this.sourceNode?.disconnect();
@@ -439,46 +494,72 @@ export class AudioEngine {
     }
   }
 
+  /** Makes the current `play()` call, if any, stale. */
+  private cancelPlayRequest(): void {
+    this.playRequestId += 1;
+    this.playRequested = false;
+  }
+
+  private getMediaErrorMessage(): string | undefined {
+    const error = this.audio.error;
+    return error ? (MEDIA_ERROR_MESSAGES[error.code] ?? 'Unable to load audio source.') : undefined;
+  }
+
+  private reportError(message: string): void {
+    this.cancelPlayRequest();
+    this.setStatus('error');
+    this.callbacks.onError?.(message);
+  }
+
+  private listen(type: string, listener: () => void): void {
+    this.audio.addEventListener(type, listener);
+    this.audioListeners.push([type, listener]);
+  }
+
   private bindAudioEvents(): void {
-    this.audio.addEventListener('playing', () => this.setStatus('playing'));
-    this.audio.addEventListener('pause', () => {
-      if (this.status !== 'stopped' && this.status !== 'error') {
+    // Media events are queued: `audio.paused` tells whether a `playing` or `pause` event is already out of date.
+    this.listen('playing', () => {
+      if (this.audio.paused !== true) {
+        this.setStatus('playing');
+      }
+    });
+    this.listen('pause', () => {
+      if (this.audio.paused !== false && this.status !== 'stopped' && this.status !== 'error') {
         this.setStatus('paused');
       }
     });
-    this.audio.addEventListener('waiting', () => {
-      if (this.status === 'playing') {
+    this.listen('waiting', () => {
+      if (this.status === 'playing' || this.playRequested) {
         this.setStatus('loading');
       }
     });
-    this.audio.addEventListener('loadedmetadata', () => {
+    this.listen('loadedmetadata', () => {
       this.applyPlaybackRate();
       const duration = this.getDuration();
       if (duration > 0) {
         this.callbacks.onDurationChange?.(duration);
       }
       this.callbacks.onTimeUpdate?.({ currentTime: this.getCurrentTime(), duration, buffered: this.getBuffered() });
+      if (this.status === 'loading' && !this.playRequested) {
+        this.setStatus('stopped');
+      }
     });
-    this.audio.addEventListener('timeupdate', () => {
+    this.listen('timeupdate', () => {
       this.callbacks.onTimeUpdate?.({
         currentTime: this.getCurrentTime(),
         duration: this.getDuration(),
         buffered: this.getBuffered(),
       });
     });
-    this.audio.addEventListener('ended', () => {
+    this.listen('ended', () => {
       this.callbacks.onEnded?.();
     });
-    this.audio.addEventListener('error', () => {
-      const code = this.audio.error?.code;
-      const messages: Record<number, string> = {
-        1: 'Audio playback aborted.',
-        2: 'Network error while loading audio.',
-        3: 'Audio decoding failed.',
-        4: 'Audio format or source is not supported.',
-      };
-      this.setStatus('error');
-      this.callbacks.onError?.((code && messages[code]) || 'Unable to load audio source.');
+    this.listen('error', () => {
+      if (this.mediaErrorReported) {
+        this.mediaErrorReported = false;
+        return;
+      }
+      this.reportError(this.getMediaErrorMessage() ?? 'Unable to load audio source.');
     });
   }
 }

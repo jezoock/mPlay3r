@@ -191,13 +191,7 @@ export class MpTransport {
         <div class="mp-transport__controls">
           <div class="mp-transport__buttons" role="group" aria-label="Playback controls">
             <ds-tooltip>
-              <ds-trigger
-                mods="mp-icon"
-                target={this.playerTarget}
-                action="previous"
-                disabled={!hasTracks}
-                label="Previous track (Z)"
-              >
+              <ds-trigger mods="mp-icon" target={this.playerTarget} action="previous" disabled={!hasTracks} label="Previous track (Z)">
                 <ds-icon type="skip-back" />
               </ds-trigger>
               <span slot="message">Previous (Z)</span>
@@ -217,13 +211,7 @@ export class MpTransport {
             </ds-tooltip>
 
             <ds-tooltip>
-              <ds-trigger
-                mods="mp-icon"
-                target={this.playerTarget}
-                action="stop"
-                disabled={this.status === 'stopped'}
-                label="Stop (V)"
-              >
+              <ds-trigger mods="mp-icon" target={this.playerTarget} action="stop" disabled={this.status === 'stopped'} label="Stop (V)">
                 <ds-icon type="stop" />
               </ds-trigger>
               <span slot="message">Stop (V)</span>

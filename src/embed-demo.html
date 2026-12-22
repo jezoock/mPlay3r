@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -12,7 +12,10 @@
       body {
         margin: 0;
         padding: 2rem;
-        font-family: system-ui, -apple-system, sans-serif;
+        font-family:
+          system-ui,
+          -apple-system,
+          sans-serif;
         background: #f1f5f9;
         color: #0f172a;
       }
@@ -88,7 +91,9 @@
 
       <section class="demo-card">
         <h2>2. Second independent instance (amber compact)</h2>
-        <p>Multiple <code>&lt;mplay3r-app&gt;</code> elements coexist cleanly on the same page with isolated state and distinct palettes.</p>
+        <p>
+          Multiple <code>&lt;mplay3r-app&gt;</code> elements coexist cleanly on the same page with isolated state and distinct palettes.
+        </p>
 
         <mplay3r-app id="compact-player" palette="amber" compact="true" persist="false"></mplay3r-app>
 
@@ -100,7 +105,10 @@
 
       <section class="demo-card">
         <h2>3. Headless custom UI driven purely by ds-trigger</h2>
-        <p>Zero built-in player chrome: external apps and Phase 2 full-layout themes bind custom markup straight onto <code>&lt;mplay3r-app headless&gt;</code>.</p>
+        <p>
+          Zero built-in player chrome: external apps and Phase 2 full-layout themes bind custom markup straight onto
+          <code>&lt;mplay3r-app headless&gt;</code>.
+        </p>
 
         <mplay3r-app id="headless-player" headless="true" persist="false">
           <div class="headless-deck">
@@ -156,9 +164,30 @@
         const player = document.getElementById('host-player');
         await player?.addTracks(
           [
-            { src: createChordWavUrl([220, 277.18, 329.63, 440], 8), title: 'Warm A-Major Pad', artist: 'mPlay3r Synth Demo', duration: 8, format: 'WAV', isObjectUrl: true },
-            { src: createChordWavUrl([174.61, 220, 261.63, 349.23], 8), title: 'Minimal F-Major7', artist: 'mPlay3r Synth Demo', duration: 8, format: 'WAV', isObjectUrl: true },
-            { src: createChordWavUrl([130.81, 196, 246.94, 329.63], 8), title: 'Deep C-Major9 Test', artist: 'mPlay3r Synth Demo', duration: 8, format: 'WAV', isObjectUrl: true },
+            {
+              src: createChordWavUrl([220, 277.18, 329.63, 440], 8),
+              title: 'Warm A-Major Pad',
+              artist: 'mPlay3r Synth Demo',
+              duration: 8,
+              format: 'WAV',
+              isObjectUrl: true,
+            },
+            {
+              src: createChordWavUrl([174.61, 220, 261.63, 349.23], 8),
+              title: 'Minimal F-Major7',
+              artist: 'mPlay3r Synth Demo',
+              duration: 8,
+              format: 'WAV',
+              isObjectUrl: true,
+            },
+            {
+              src: createChordWavUrl([130.81, 196, 246.94, 329.63], 8),
+              title: 'Deep C-Major9 Test',
+              artist: 'mPlay3r Synth Demo',
+              duration: 8,
+              format: 'WAV',
+              isObjectUrl: true,
+            },
           ],
           true,
         );
@@ -183,8 +212,22 @@
       document.getElementById('load-headless-audio')?.addEventListener('click', async () => {
         await headlessPlayer?.addTracks(
           [
-            { src: createChordWavUrl([261.63, 329.63, 392.0, 493.88], 6), title: 'Headless C-Major7', artist: 'mPlay3r Synth Demo', duration: 6, format: 'WAV', isObjectUrl: true },
-            { src: createChordWavUrl([196.0, 246.94, 293.66, 392.0], 6), title: 'Headless G-Major', artist: 'mPlay3r Synth Demo', duration: 6, format: 'WAV', isObjectUrl: true },
+            {
+              src: createChordWavUrl([261.63, 329.63, 392.0, 493.88], 6),
+              title: 'Headless C-Major7',
+              artist: 'mPlay3r Synth Demo',
+              duration: 6,
+              format: 'WAV',
+              isObjectUrl: true,
+            },
+            {
+              src: createChordWavUrl([196.0, 246.94, 293.66, 392.0], 6),
+              title: 'Headless G-Major',
+              artist: 'mPlay3r Synth Demo',
+              duration: 6,
+              format: 'WAV',
+              isObjectUrl: true,
+            },
           ],
           true,
         );

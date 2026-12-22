@@ -8,7 +8,17 @@ import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:z
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-const USED_DS_COMPONENTS = ['ds-badge', 'ds-icon', 'ds-range', 'ds-select', 'ds-sortable', 'ds-toaster', 'ds-toggle', 'ds-tooltip', 'ds-trigger'];
+const USED_DS_COMPONENTS = [
+  'ds-badge',
+  'ds-icon',
+  'ds-range',
+  'ds-select',
+  'ds-sortable',
+  'ds-toaster',
+  'ds-toggle',
+  'ds-tooltip',
+  'ds-trigger',
+];
 const MPLAY3R_COMPONENTS = ['mplay3r-app', 'mp-header', 'mp-transport', 'mp-equalizer', 'mp-playlist'];
 
 function formatKb(bytes) {
@@ -126,10 +136,7 @@ console.log('mPlay3r bundle weight report:');
 for (const { metric, maxRawKb, maxGzipKb } of checks) {
   const rawKb = metric.raw / 1024;
   const gzipKb = metric.gzip / 1024;
-  const status =
-    (maxRawKb !== undefined && rawKb > maxRawKb) || (maxGzipKb !== undefined && gzipKb > maxGzipKb)
-      ? 'FAIL'
-      : 'OK';
+  const status = (maxRawKb !== undefined && rawKb > maxRawKb) || (maxGzipKb !== undefined && gzipKb > maxGzipKb) ? 'FAIL' : 'OK';
 
   console.log(
     `  [${status}] ${metric.label.padEnd(48)} raw=${formatKb(metric.raw).padStart(9)}  gzip=${formatKb(metric.gzip).padStart(9)}  br=${formatKb(metric.brotli).padStart(9)}`,

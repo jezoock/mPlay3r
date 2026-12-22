@@ -137,12 +137,7 @@ export class MpEqualizer {
               </option>
             </ds-select>
 
-            <ds-trigger
-              mods="mp-pill"
-              target={this.playerTarget}
-              action="resetEqualizer"
-              label="Reset equalizer to flat"
-            >
+            <ds-trigger mods="mp-pill" target={this.playerTarget} action="resetEqualizer" label="Reset equalizer to flat">
               Reset
             </ds-trigger>
           </div>
@@ -168,11 +163,7 @@ export class MpEqualizer {
           <div class="mp-equalizer__fader --preamp">
             <span class="mp-equalizer__value">{formatDb(preamp).replace(' dB', '')}</span>
             <div class="mp-equalizer__slider-wrap" onDblClick={() => this.mpPreampChange.emit(0)}>
-              <ds-range
-                mods="vertical"
-                formatter={this.dbFormatter}
-                ref={el => (this.preampRangeEl = el as unknown as RangeHostRef)}
-              >
+              <ds-range mods="vertical" formatter={this.dbFormatter} ref={el => (this.preampRangeEl = el as unknown as RangeHostRef)}>
                 <input
                   type="range"
                   min={String(EQ_MIN_DB)}

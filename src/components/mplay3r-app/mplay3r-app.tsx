@@ -535,7 +535,9 @@ export class MPlay3rApp {
       if (nativePaths.length > 0) {
         const resolved = await bridge.resolveAudioPaths(nativePaths);
         const urlByPath = new Map((resolved ?? []).map(item => [item.path, item.url]));
-        tracksToAdd = parsed.map(item => (item.filePath && urlByPath.has(item.filePath) ? { ...item, src: urlByPath.get(item.filePath)! } : item));
+        tracksToAdd = parsed.map(item =>
+          item.filePath && urlByPath.has(item.filePath) ? { ...item, src: urlByPath.get(item.filePath)! } : item,
+        );
       }
       const added = await this.addTracks(tracksToAdd);
       await this.notify(`Imported ${added.length} tracks from ${picked.name}`, 'success');

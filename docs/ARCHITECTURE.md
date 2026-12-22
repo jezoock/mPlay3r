@@ -49,11 +49,11 @@
 
 Phase 1 deliberately ships **zero plugins and zero network scraping**, while exposing clean extension contracts on `<mplay3r-app>` so Phase 2 requires no breaking rewrite:
 
-| Phase 2 Capability | Phase 1 Hook Already in Place |
-| :--- | :--- |
-| **Full-layout custom themes** | `<mplay3r-app id="mplay3r" headless>` renders only slotted markup; custom themes place `<ds-trigger target="#mplay3r" action="...">` anywhere and subscribe to `mpStateChange` / `mpTimeUpdate`. |
-| **Winamp `.wsz` skin plugin** | Mounts a sprite-based renderer inside headless mode or a theme slot, delegating all clicks to `<mplay3r-app>` methods via `ds-trigger`. |
-| **Visualizer plugins (Canvas / WebGL / GLSL / MilkDrop)** | `await player.getAudioAnalyser()` returns the live `AnalyserNode` (`fftSize = 2048`) connected post-EQ & post-volume. |
-| **DSP / Audio effect plugins (`AudioWorklet`)** | `await player.getAudioContext()` exposes the `AudioContext` for inserting worklet nodes into the signal chain. |
-| **Metadata scraping plugins** | `mpTrackChange` / `mpPlaylistChange` events + track metadata patching keep scraping 100% opt-in and external to the base build (CORS-free via Tauri Rust on desktop, CORS-friendly APIs on web). |
-| **Integrated plugin store** | Decentralized JSON manifest registry (SHA-256 verified) installing into `./data/plugins/` (desktop portable), OS app data (desktop installed), or IndexedDB (web). |
+| Phase 2 Capability                                        | Phase 1 Hook Already in Place                                                                                                                                                                    |
+| :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Full-layout custom themes**                             | `<mplay3r-app id="mplay3r" headless>` renders only slotted markup; custom themes place `<ds-trigger target="#mplay3r" action="...">` anywhere and subscribe to `mpStateChange` / `mpTimeUpdate`. |
+| **Winamp `.wsz` skin plugin**                             | Mounts a sprite-based renderer inside headless mode or a theme slot, delegating all clicks to `<mplay3r-app>` methods via `ds-trigger`.                                                          |
+| **Visualizer plugins (Canvas / WebGL / GLSL / MilkDrop)** | `await player.getAudioAnalyser()` returns the live `AnalyserNode` (`fftSize = 2048`) connected post-EQ & post-volume.                                                                            |
+| **DSP / Audio effect plugins (`AudioWorklet`)**           | `await player.getAudioContext()` exposes the `AudioContext` for inserting worklet nodes into the signal chain.                                                                                   |
+| **Metadata scraping plugins**                             | `mpTrackChange` / `mpPlaylistChange` events + track metadata patching keep scraping 100% opt-in and external to the base build (CORS-free via Tauri Rust on desktop, CORS-friendly APIs on web). |
+| **Integrated plugin store**                               | Decentralized JSON manifest registry (SHA-256 verified) installing into `./data/plugins/` (desktop portable), OS app data (desktop installed), or IndexedDB (web).                               |

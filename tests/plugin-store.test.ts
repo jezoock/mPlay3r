@@ -243,11 +243,7 @@ describe('PR #8 Integrated Plugin Store & SHA-256 Registry', () => {
         status: 'available' as const,
       });
 
-      const items = [
-        makeItem('radio', 'source', true),
-        makeItem('spectrum', 'visualizer', true),
-        makeItem('future-dsp', 'dsp', false),
-      ];
+      const items = [makeItem('radio', 'source', true), makeItem('spectrum', 'visualizer', true), makeItem('future-dsp', 'dsp', false)];
 
       assert.equal(filterStoreCatalog(items, { category: 'visualizer' }).length, 1);
       assert.equal(filterStoreCatalog(items, { query: 'spectrum' }).length, 1);
@@ -472,7 +468,11 @@ describe('PR #8 Integrated Plugin Store & SHA-256 Registry', () => {
         moduleLoader: async (_bytes, hint) => ({ manifest: hint!, activate() {} }),
       });
       const rec = await store.installFromLocalFile(
-        { name: 'local-vis.zip', arrayBuffer: async () => zipDeflate.buffer.slice(zipDeflate.byteOffset, zipDeflate.byteOffset + zipDeflate.byteLength) as ArrayBuffer },
+        {
+          name: 'local-vis.zip',
+          arrayBuffer: async () =>
+            zipDeflate.buffer.slice(zipDeflate.byteOffset, zipDeflate.byteOffset + zipDeflate.byteLength) as ArrayBuffer,
+        },
         host,
       );
       assert.equal(rec.status, 'active');

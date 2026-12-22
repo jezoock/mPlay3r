@@ -87,9 +87,7 @@ export function sanitizePersistedState(raw: unknown): PersistedState {
       bands,
       preset: typeof eq?.preset === 'string' && eq.preset ? eq.preset : defaults.equalizer.preset,
     },
-    ...(Array.isArray(input.savedTracks)
-      ? { savedTracks: input.savedTracks.filter(t => t && typeof t.src === 'string') }
-      : {}),
+    ...(Array.isArray(input.savedTracks) ? { savedTracks: input.savedTracks.filter(t => t && typeof t.src === 'string') } : {}),
   };
 }
 

@@ -149,7 +149,9 @@ function parseId3v1(bytes: Uint8Array): Partial<LocalTrackMetadata> {
 }
 
 function readSyncSafeInt(bytes: Uint8Array, offset: number): number {
-  return ((bytes[offset] & 0x7f) << 21) | ((bytes[offset + 1] & 0x7f) << 14) | ((bytes[offset + 2] & 0x7f) << 7) | (bytes[offset + 3] & 0x7f);
+  return (
+    ((bytes[offset] & 0x7f) << 21) | ((bytes[offset + 1] & 0x7f) << 14) | ((bytes[offset + 2] & 0x7f) << 7) | (bytes[offset + 3] & 0x7f)
+  );
 }
 
 function readUint32BE(bytes: Uint8Array, offset: number): number {

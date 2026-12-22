@@ -3,6 +3,7 @@
 Lightweight, Winamp-inspired audio player built with **StencilJS**, **[dot-stash](https://github.com/jezoock/dot-stash)**, **Web Audio API**, and **Tauri v2**.
 
 One tiny codebase produces:
+
 - **Standalone Web App / PWA** (`www/`)
 - **Embeddable Web Component** (`<mplay3r-app>`, usable in any HTML, React, Vue, or Angular app)
 - **Portable Desktop Binary** (single executable + `portable.flag` / `./data/`)
@@ -38,6 +39,7 @@ One tiny codebase produces:
 ## Quick Start
 
 ### Requirements
+
 - Node.js `>= 22`
 - For Desktop builds: Rust toolchain (`rustup`) and Tauri v2 OS prerequisites
 

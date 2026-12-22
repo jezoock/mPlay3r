@@ -156,7 +156,15 @@ describe('PR #7 Plugin SDK & Sandboxed PluginHost', () => {
         id: 'freebox-multiposte',
         name: 'Freebox Radios',
         async searchStations() {
-          return [{ id: 'fip', name: 'FIP', streamUrl: 'https://stream.radiofrance.fr/fip/fip.m3u8', providerId: 'freebox-multiposte', isLive: true }];
+          return [
+            {
+              id: 'fip',
+              name: 'FIP',
+              streamUrl: 'https://stream.radiofrance.fr/fip/fip.m3u8',
+              providerId: 'freebox-multiposte',
+              isLive: true,
+            },
+          ];
         },
       };
 
@@ -230,15 +238,42 @@ describe('PR #7 Plugin SDK & Sandboxed PluginHost', () => {
       });
 
       assert.ok(capturedCtx);
-      await assert.rejects(() => capturedCtx!.playback.play(), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'playback-control');
-      await assert.rejects(() => capturedCtx!.playlist.addTracks([{ src: '/a.mp3' }]), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'playlist-write');
-      await assert.rejects(() => capturedCtx!.updateTrackMetadata('t1', { title: 'New' }), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'track-metadata');
-      await assert.rejects(() => capturedCtx!.getAudioAnalyser(), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'audio-analyser');
-      await assert.rejects(() => capturedCtx!.getAudioContext(), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'audio-context');
-      await assert.rejects(() => capturedCtx!.fetch('https://example.com'), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'network');
-      assert.throws(() => capturedCtx!.registerSlot({ id: 'x', slot: 'panel', mount: () => undefined }), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'ui-slot');
-      assert.throws(() => capturedCtx!.registerTheme({ id: 'x', name: 'X' }), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'theme');
-      await assert.rejects(() => capturedCtx!.storage.set('k', 1), (err: unknown) => err instanceof PluginPermissionError && err.permission === 'storage');
+      await assert.rejects(
+        () => capturedCtx!.playback.play(),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'playback-control',
+      );
+      await assert.rejects(
+        () => capturedCtx!.playlist.addTracks([{ src: '/a.mp3' }]),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'playlist-write',
+      );
+      await assert.rejects(
+        () => capturedCtx!.updateTrackMetadata('t1', { title: 'New' }),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'track-metadata',
+      );
+      await assert.rejects(
+        () => capturedCtx!.getAudioAnalyser(),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'audio-analyser',
+      );
+      await assert.rejects(
+        () => capturedCtx!.getAudioContext(),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'audio-context',
+      );
+      await assert.rejects(
+        () => capturedCtx!.fetch('https://example.com'),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'network',
+      );
+      assert.throws(
+        () => capturedCtx!.registerSlot({ id: 'x', slot: 'panel', mount: () => undefined }),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'ui-slot',
+      );
+      assert.throws(
+        () => capturedCtx!.registerTheme({ id: 'x', name: 'X' }),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'theme',
+      );
+      await assert.rejects(
+        () => capturedCtx!.storage.set('k', 1),
+        (err: unknown) => err instanceof PluginPermissionError && err.permission === 'storage',
+      );
     });
 
     it('grants exact declared capabilities and executes them through the host adapter', async () => {

@@ -418,9 +418,7 @@ export class MpStore {
                   <p class="mp-store__card-desc">{manifest.description}</p>
 
                   <div class="mp-store__card-meta">
-                    {!item.compatible && (
-                      <ds-badge type="warning">Requires mPlay3r ≥ {manifest.minCoreVersion}</ds-badge>
-                    )}
+                    {!item.compatible && <ds-badge type="warning">Requires mPlay3r ≥ {manifest.minCoreVersion}</ds-badge>}
                     <button
                       type="button"
                       class="mp-store__details-btn"

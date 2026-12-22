@@ -122,7 +122,10 @@ describe('PR #5 Web / PWA & Embeddable Web Component', () => {
     it('allocates unique automatic host IDs on MPlay3rApp when embedded without explicit id attributes', () => {
       const appSource = readText(path.join(srcDir, 'components', 'mplay3r-app', 'mplay3r-app.tsx'));
       assert.match(appSource, /let instanceCounter = 0;/, 'Expected monotonic instanceCounter for multi-instance isolation');
-      assert.match(appSource, /if \(!this\.host\.id\)[\s\S]*?instanceCounter \+= 1;[\s\S]*?this\.host\.id = `mplay3r-\$\{instanceCounter\}`;/);
+      assert.match(
+        appSource,
+        /if \(!this\.host\.id\)[\s\S]*?instanceCounter \+= 1;[\s\S]*?this\.host\.id = `mplay3r-\$\{instanceCounter\}`;/,
+      );
     });
   });
 

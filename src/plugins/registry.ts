@@ -2,8 +2,7 @@ import type { PluginCategory, PluginManifest } from './types';
 import { validatePluginManifest } from './validation';
 
 /** Default official community addons registry hosted on jezoock/mPlay3r-addons. */
-export const DEFAULT_PLUGIN_REGISTRY_URL =
-  'https://raw.githubusercontent.com/jezoock/mPlay3r-addons/main/registry.json';
+export const DEFAULT_PLUGIN_REGISTRY_URL = 'https://raw.githubusercontent.com/jezoock/mPlay3r-addons/main/registry.json';
 
 export interface PluginRegistryDocument {
   schemaVersion: 1;

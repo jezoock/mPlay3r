@@ -99,10 +99,7 @@ export async function getLanShareStatus(): Promise<LanShareServerStatus | null> 
 }
 
 /** Writes ID3v2.3 text tags (TIT2/TPE1/TALB) atomically to an explicitly authorized local MP3 file. */
-export async function writeDesktopAudioTags(
-  filePath: string,
-  tags: AudioTagPatch,
-): Promise<WriteAudioTagsResult | null> {
+export async function writeDesktopAudioTags(filePath: string, tags: AudioTagPatch): Promise<WriteAudioTagsResult | null> {
   return invokeTauri<WriteAudioTagsResult>('write_audio_tags', { path: filePath, tags });
 }
 

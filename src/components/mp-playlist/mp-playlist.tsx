@@ -121,12 +121,7 @@ export class MpPlaylist {
               <p class="mp-playlist__empty-text">No tracks match "{this.filterQuery}".</p>
             </div>
           ) : (
-            <ds-sortable
-              class="mp-playlist__list"
-              label="Playlist tracks"
-              buttons={!isFiltered}
-              onOrderChange={this.handleOrderChange}
-            >
+            <ds-sortable class="mp-playlist__list" label="Playlist tracks" buttons={!isFiltered} onOrderChange={this.handleOrderChange}>
               {this.tracks.map((track, idx) => {
                 const isActive = track.id === this.currentTrackId;
                 const isPlaying = isActive && this.status === 'playing';
@@ -143,9 +138,7 @@ export class MpPlaylist {
                       action={`playTrack:${JSON.stringify([track.id])}`}
                       label={`Play ${track.artist ? `${track.artist} — ` : ''}${track.title}`}
                     >
-                      <span class="mp-track__index">
-                        {isPlaying ? <ds-icon type="play" /> : String(idx + 1).padStart(2, '0')}
-                      </span>
+                      <span class="mp-track__index">{isPlaying ? <ds-icon type="play" /> : String(idx + 1).padStart(2, '0')}</span>
                       <span class="mp-track__info">
                         <span class="mp-track__title">{track.title}</span>
                         {track.artist && <span class="mp-track__artist">{track.artist}</span>}

@@ -1,12 +1,7 @@
 import type { PluginHost } from './host';
 import { PluginIntegrityError, verifySha256 } from './integrity';
 import { parseLocalPluginZip } from './local-archive';
-import {
-  DEFAULT_PLUGIN_REGISTRY_URL,
-  isAllowedRemoteUrl,
-  parseRegistryDocument,
-  resolveRegistryEntryUrl,
-} from './registry';
+import { DEFAULT_PLUGIN_REGISTRY_URL, isAllowedRemoteUrl, parseRegistryDocument, resolveRegistryEntryUrl } from './registry';
 import type { StoreCatalogItem } from './registry';
 import { createDefaultPluginStorage } from './storage';
 import type { PluginStorageBackend } from './storage';

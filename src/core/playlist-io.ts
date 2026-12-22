@@ -148,10 +148,7 @@ export function parsePlaylistContent(content: string, filename = '', baseUrl?: s
  * Resolves the `<mplay3r-app tracks="...">` prop: accepts a TrackInput array,
  * a JSON array string, a URL to an M3U/M3U8/PLS playlist, or a direct audio file URL.
  */
-export async function resolveTracksInput(
-  input: TrackInput[] | string,
-  fetcher?: typeof fetch,
-): Promise<ResolveTracksResult> {
+export async function resolveTracksInput(input: TrackInput[] | string, fetcher?: typeof fetch): Promise<ResolveTracksResult> {
   if (Array.isArray(input)) {
     return {
       tracks: input.filter(item => Boolean(item && typeof item.src === 'string' && item.src.trim())),
@@ -174,9 +171,8 @@ export async function resolveTracksInput(
         return { tracks: [], error: 'invalid-json' };
       }
       return {
-        tracks: parsed.filter(
-          (item): item is TrackInput =>
-            Boolean(item && typeof item === 'object' && typeof (item as TrackInput).src === 'string' && (item as TrackInput).src.trim()),
+        tracks: parsed.filter((item): item is TrackInput =>
+          Boolean(item && typeof item === 'object' && typeof (item as TrackInput).src === 'string' && (item as TrackInput).src.trim()),
         ),
       };
     } catch {
@@ -186,8 +182,7 @@ export async function resolveTracksInput(
 
   if (isPlaylistFilename(trimmed)) {
     try {
-      const response =
-        fetcher && fetcher !== globalThis.fetch ? await fetcher(trimmed) : await globalThis.fetch(trimmed);
+      const response = fetcher && fetcher !== globalThis.fetch ? await fetcher(trimmed) : await globalThis.fetch(trimmed);
       if (!response.ok) {
         return { tracks: [], error: 'fetch-failed' };
       }

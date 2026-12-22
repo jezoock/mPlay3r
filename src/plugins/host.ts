@@ -1,14 +1,6 @@
-import {
-  createDefaultPluginStorage,
-  createScopedPluginStorage,
-  loadPluginRegistry,
-  savePluginRegistry,
-} from './storage';
+import { createDefaultPluginStorage, createScopedPluginStorage, loadPluginRegistry, savePluginRegistry } from './storage';
 import type { PersistedPluginRegistry, PluginStorageBackend } from './storage';
-import {
-  PluginPermissionError,
-  PluginValidationError,
-} from './types';
+import { PluginPermissionError, PluginValidationError } from './types';
 import type {
   InstalledPluginRecord,
   MPlay3rPlugin,
@@ -114,8 +106,7 @@ export class PluginHost {
     }
 
     const registry = await this.ensurePersistedRegistry();
-    const shouldEnable =
-      options.enable !== undefined ? options.enable : (registry[manifest.id]?.enabled ?? true);
+    const shouldEnable = options.enable !== undefined ? options.enable : (registry[manifest.id]?.enabled ?? true);
 
     const record: InstalledPluginRecord = {
       manifest,
@@ -410,9 +401,7 @@ export class PluginHost {
       fetch: async (input: string | URL, init?: RequestInit) => {
         requirePerm('network');
         const customFetcher = this.adapter.fetcher;
-        return customFetcher && customFetcher !== globalThis.fetch
-          ? customFetcher(input, init)
-          : globalThis.fetch(input, init);
+        return customFetcher && customFetcher !== globalThis.fetch ? customFetcher(input, init) : globalThis.fetch(input, init);
       },
       registerSlot: (slot: PluginSlotDescriptor): PluginDisposer => {
         requirePerm('ui-slot');

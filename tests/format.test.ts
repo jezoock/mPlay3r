@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { clamp, formatBalance, formatDb, formatTime, formatTotalDuration, getFileExtension, isAudioFilename, isPlaylistFilename } from '../src/core/format';
+import {
+  clamp,
+  formatBalance,
+  formatDb,
+  formatTime,
+  formatTotalDuration,
+  getFileExtension,
+  isAudioFilename,
+  isPlaylistFilename,
+} from '../src/core/format';
 
 describe('format utilities', () => {
   it('formats elapsed and remaining times cleanly', () => {

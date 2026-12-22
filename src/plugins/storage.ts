@@ -130,11 +130,7 @@ export async function savePluginRegistry(backend: PluginStorageBackend, registry
 }
 
 /** Creates a strictly namespaced storage view for a single plugin (`data:<pluginId>:<key>`). */
-export function createScopedPluginStorage(
-  pluginId: string,
-  backend: PluginStorageBackend,
-  assertPermission: () => void,
-): PluginStorage {
+export function createScopedPluginStorage(pluginId: string, backend: PluginStorageBackend, assertPermission: () => void): PluginStorage {
   const prefix = `data:${pluginId}:`;
   return {
     async get<T = unknown>(key: string): Promise<T | null> {

@@ -124,20 +124,10 @@ export class MpHeader {
               >
                 <span aria-hidden="true">⊤</span>
               </ds-trigger>
-              <ds-trigger
-                mods="mp-win"
-                target={this.playerTarget}
-                action="minimizeWindow"
-                label="Minimize window"
-              >
+              <ds-trigger mods="mp-win" target={this.playerTarget} action="minimizeWindow" label="Minimize window">
                 <span aria-hidden="true">—</span>
               </ds-trigger>
-              <ds-trigger
-                mods="mp-win,close"
-                target={this.playerTarget}
-                action="closeWindow"
-                label="Close mPlay3r"
-              >
+              <ds-trigger mods="mp-win,close" target={this.playerTarget} action="closeWindow" label="Close mPlay3r">
                 <span aria-hidden="true">×</span>
               </ds-trigger>
             </div>

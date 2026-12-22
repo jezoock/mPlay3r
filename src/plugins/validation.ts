@@ -1,13 +1,6 @@
 import type { PluginCategory, PluginManifest, PluginPermission, PluginRuntimeTarget } from './types';
 
-export const PLUGIN_CATEGORIES: readonly PluginCategory[] = [
-  'source',
-  'broadcast',
-  'visualizer',
-  'scraper',
-  'dsp',
-  'theme',
-];
+export const PLUGIN_CATEGORIES: readonly PluginCategory[] = ['source', 'broadcast', 'visualizer', 'scraper', 'dsp', 'theme'];
 
 export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'playback-control',

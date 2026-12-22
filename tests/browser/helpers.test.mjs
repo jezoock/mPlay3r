@@ -52,12 +52,18 @@ test('simulated Tauri records invoke calls and uses the replies of the test', as
 
 test('raw.githubusercontent.com is answered by the test', async t => {
   const { page, githubRequests, outbound } = await harness.open(t, {
-    github: () => ({ json: { schemaVersion: 1, name: 'Mock', plugins: [] } }),
+    github: { '/o/r/main/data.json': { json: { from: 'the test' }, delayMs: 50 } },
   });
+  const get = path =>
+    page.evaluate(async url => {
+      const response = await fetch(url);
+      return { status: response.status, body: await response.text() };
+    }, `https://raw.githubusercontent.com${path}`);
 
+  assert.deepEqual(await get('/o/r/main/data.json'), { status: 200, body: '{"from":"the test"}' });
+  assert.equal((await get('/o/r/main/missing.json')).status, 404);
   await callPlayer(page, 'toggleStore');
-
-  await waitFor(() => githubRequests.length > 0, { message: 'registry not requested' });
+  await waitFor(() => githubRequests.some(url => url.endsWith('/registry.json')), { message: 'registry not requested' });
   assert.deepEqual(outbound, []);
 });
 

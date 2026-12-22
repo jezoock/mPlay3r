@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Resolves whether mPlay3r is running in portable mode and returns its data directory.
@@ -31,7 +32,24 @@ pub fn read_state_file(data_dir: &Path) -> Option<String> {
 
 pub fn write_state_file(data_dir: &Path, json: &str) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
-    fs::write(data_dir.join("state.json"), json).map_err(|e| e.to_string())
+    replace_file(&data_dir.join("state.json"), |file| file.write_all(json.as_bytes()))
+        .map_err(|e| e.to_string())
+}
+
+/// Replaces `target` in one step: an interruption leaves either the old or the new content, never a mix.
+fn replace_file(target: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    // Same folder as the target, because a rename is only atomic within one filesystem.
+    let temp = target.with_extension(format!("{}.tmp", std::process::id()));
+    let result = File::create(&temp)
+        .and_then(|mut file| {
+            write(&mut file)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, target));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -89,5 +107,56 @@ mod tests {
 
         let _ = fs::remove_dir_all(&exe_dir);
         let _ = fs::remove_dir_all(&cfg_dir);
+    }
+
+    #[test]
+    fn interrupted_write_keeps_the_previous_state_readable() {
+        let dir = temp_dir("interrupted_state");
+        write_state_file(&dir, r#"{"volume":0.8}"#).unwrap();
+
+        let interrupted = replace_file(&dir.join("state.json"), |file| {
+            file.write_all(br#"{"vol"#)?;
+            Err(io::Error::other("disk full"))
+        });
+
+        assert!(interrupted.is_err());
+        assert_eq!(read_state_file(&dir).as_deref(), Some(r#"{"volume":0.8}"#));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "temporary file left behind");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn readers_never_observe_a_partially_written_state() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let dir = temp_dir("atomic_state");
+        let states: Vec<String> = ["a", "b"].iter().map(|c| c.repeat(4 * 1024 * 1024)).collect();
+        write_state_file(&dir, &states[0]).unwrap();
+
+        // Whatever a reader sees is what an interruption at that instant would leave on disk.
+        let done = Arc::new(AtomicBool::new(false));
+        let reader = {
+            let (dir, done, states) = (dir.clone(), Arc::clone(&done), states.clone());
+            std::thread::spawn(move || {
+                let mut torn = 0;
+                while !done.load(Ordering::SeqCst) {
+                    match read_state_file(&dir) {
+                        Some(json) if states.contains(&json) => {}
+                        _ => torn += 1,
+                    }
+                }
+                torn
+            })
+        };
+        for i in 0..40 {
+            write_state_file(&dir, &states[i % 2]).unwrap();
+        }
+        done.store(true, Ordering::SeqCst);
+        let torn = reader.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(torn, 0, "reads that saw a missing or truncated state");
     }
 }

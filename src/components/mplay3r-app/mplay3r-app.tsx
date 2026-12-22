@@ -288,7 +288,12 @@ export class MPlay3rApp {
     syncSize();
   }
 
-  disconnectedCallback() {
+  async disconnectedCallback() {
+    // Moving the element in the page disconnects then reconnects it at once: only a real removal releases the player.
+    await Promise.resolve();
+    if (this.host.isConnected) {
+      return;
+    }
     clearTimeout(this.persistTimer);
     if (this.resizeRafId !== undefined) {
       cancelAnimationFrame(this.resizeRafId);

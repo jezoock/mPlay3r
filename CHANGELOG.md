@@ -4,6 +4,28 @@ All notable changes to **mPlay3r** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Playback status**: skipping quickly or pausing while loading no longer shows an error, a track added without playing no longer stays in `loading`, an invalid source is reported once, a refused autoplay is reported, and non-finite volume, balance or equalizer values are ignored.
+- **Moving the player**: moving `<mplay3r-app>` elsewhere in the page no longer empties its playlist or stops its playback.
+- **Playlists**: a track with a non-text field no longer empties the whole playlist, reordering a filtered list keeps the hidden tracks in place, and web exports contain file names instead of `blob:` addresses.
+- **Local tags**: ID3v1 tags and ID3v2 tags longer than 64 KB are read, and multiple values are separated by `; `.
+- **MP3 tag editing**: covers, lyrics, comments and custom fields are kept in ID3v2.2, ID3v2.3 and ID3v2.4 files. A file whose tag cannot be rewritten safely is left untouched, with an explicit error.
+- **Desktop**: folder scans no longer loop on symbolic links, Windows-1252 and UTF-16 playlists import correctly, saved state survives an interrupted write, disk work no longer blocks the window, and Windows paths no longer carry the `\\?\` prefix.
+- **Plugin `.zip` import**: compressed archives no longer hang in the browser.
+- **Offline web app**: it opens offline after a single visit. An update applies once all its tabs are closed, so two versions are never mixed.
+
+### Security
+
+- **LAN share server**: PIN attempts are throttled (`429` + `Retry-After`), connections and Listening Party streams are capped (`503`), slow requests are cut off, and audio is sent in 64 KB blocks. An optional `allowedOrigins` list restricts CORS.
+- **Plugin archives**: limited to 200 entries, 10 MB per file and 20 MB unpacked, whatever sizes they declare.
+
+### Changed
+
+- **Tooling**: committed lockfiles and `npm ci`, TypeScript strict mode, pinned Rust toolchain, formatting and clippy checks in CI, and browser tests (`npm run test:browser`).
+
 ## [0.1.0] - 2026-11-27
 
 ### Added — Phase 1 (Lightweight Core Player)

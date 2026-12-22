@@ -118,6 +118,8 @@ export interface LanShareServerConfig {
   sharedFolders: string[];
   pin: string;
   bearerToken: string;
+  /** Web origins allowed to read responses, e.g. `http://192.168.1.10:3333`. Omitted or empty: every origin. */
+  allowedOrigins?: string[];
 }
 
 export interface LanShareServerStatus {

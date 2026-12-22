@@ -349,7 +349,7 @@ fn save_persisted_state(storage: State<'_, AppStorageState>, json: String) -> bo
 
 #[tauri::command]
 fn start_lan_share_server(
-    config: lan_server::LanShareServerConfig,
+    config: lan_server::LanShareServerOptions,
     manager: State<'_, lan_server::LanServerManager>,
 ) -> Result<lan_server::LanShareServerStatus, String> {
     manager.start(config)

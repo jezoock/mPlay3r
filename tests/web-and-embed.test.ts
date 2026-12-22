@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -167,6 +168,58 @@ describe('PR #5 Web / PWA & Embeddable Web Component', () => {
       assert.ok(swSource.includes('url.origin !== self.location.origin'), 'Service worker must never intercept cross-origin streams');
     });
 
+    it('derives a deterministic, sorted and relative precache list and version from the built files', async t => {
+      // A computed specifier: the script is plain JavaScript, typed here.
+      const script = new URL('../scripts/build-sw.mjs', import.meta.url).href;
+      const { listPrecacheFiles, renderServiceWorker } = (await import(script)) as {
+        listPrecacheFiles(wwwDir: string): string[];
+        renderServiceWorker(wwwDir: string): string;
+      };
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mplay3r-www-'));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const files = {
+        'index.html': '<!doctype html>',
+        'embed-demo.html': '<!doctype html>',
+        'manifest.webmanifest': '{}',
+        'icons/icon.svg': '<svg></svg>',
+        'css/app.css': 'a{}',
+        'css/LICENSE-icons.txt': 'license',
+        'build/p-b.js': 'b',
+        'build/p-a.entry.js': 'a',
+        'build/mplay3r.esm.js': 'loader',
+        'build/mplay3r.js': 'legacy loader',
+        'sw.js': 'previous worker',
+        'host.config.json': '{}',
+      };
+      for (const [name, content] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        fs.writeFileSync(path.join(dir, name), content);
+      }
+
+      assert.deepEqual(listPrecacheFiles(dir), [
+        'build/mplay3r.esm.js',
+        'build/p-a.entry.js',
+        'build/p-b.js',
+        'css/app.css',
+        'embed-demo.html',
+        'icons/icon.svg',
+        'index.html',
+        'manifest.webmanifest',
+      ]);
+
+      const first = renderServiceWorker(dir);
+      assert.equal(renderServiceWorker(dir), first);
+      assert.doesNotThrow(() => new vm.Script(first));
+      assert.ok(first.includes("'./':'sha256-"), 'index.html is cached as ./ with an integrity hash');
+      assert.ok(first.includes("'build/p-b.js':''"), 'hashed chunk names need no integrity hash');
+      assert.doesNotMatch(first, /['"]\/(?:build|css|icons)\//);
+
+      const version = (source: string) => /const VERSION = '([0-9a-f]{16})';/.exec(source)?.[1];
+      assert.ok(version(first));
+      fs.writeFileSync(path.join(dir, 'css/app.css'), 'b{}');
+      assert.notEqual(version(renderServiceWorker(dir)), version(first));
+    });
+
     it('emits all Web/PWA, custom-elements, and loader targets after build', () => {
       const wwwDir = path.join(root, 'www');
       if (!fs.existsSync(wwwDir)) {
@@ -192,6 +245,7 @@ describe('PR #5 Web / PWA & Embeddable Web Component', () => {
         const full = path.join(root, rel);
         assert.ok(fs.existsSync(full) && fs.statSync(full).size > 0, `Missing or empty build artifact: ${rel}`);
       }
+      assert.match(readText(path.join(wwwDir, 'sw.js')), /const PRECACHE = \{'/, 'www/sw.js must list the files to cache');
     });
   });
 });

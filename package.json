@@ -61,7 +61,7 @@
   "scripts": {
     "start": "node scripts/dev.mjs",
     "build:css": "node scripts/build-css.mjs",
-    "build:web": "stencil build",
+    "build:web": "stencil build && node scripts/build-sw.mjs",
     "build": "npm run clean && npm run build:css && npm run build:web",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",

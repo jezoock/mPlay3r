@@ -86,7 +86,7 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
 
   it('invokes every Tauri v2 IPC command with the expected arguments and wires PlatformBridge + StorageAdapter', async () => {
     const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
-    let persistedJson: string | null = null;
+    let persistedJson = null as string | null;
 
     installMockTauri(async (cmd, args) => {
       calls.push({ cmd, args });

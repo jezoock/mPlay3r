@@ -143,6 +143,21 @@ describe('PlaylistStore', () => {
     assert.equal(store.getCurrentIndex(), 3);
   });
 
+  it('loses no track on reorder when two of them share an id', () => {
+    const store = new PlaylistStore();
+    store.addTracks(['a', 'b', 'a'].map((id, index) => ({ id, src: `${index}.mp3` })));
+
+    store.reorderByIds(['b', 'a', 'a']);
+
+    assert.deepEqual(
+      store
+        .getTracks()
+        .map(t => t?.src)
+        .sort(),
+      ['0.mp3', '1.mp3', '2.mp3'],
+    );
+  });
+
   it('keeps usable tracks when others carry wrong types', () => {
     const store = new PlaylistStore();
     const inputs = [

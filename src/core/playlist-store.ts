@@ -183,8 +183,10 @@ export class PlaylistStore {
       }
     }
     // The cited tracks share out the positions they held; the others (hidden by a search filter) do not move.
+    // Compared as objects, not by id: a caller may have added two tracks with the same id.
+    const moving = new Set(cited);
     let next = 0;
-    this.tracks = this.tracks.map(track => (seen.has(track.id) ? cited[next++] : track));
+    this.tracks = this.tracks.map(track => (moving.has(track) ? cited[next++] : track));
 
     this.currentIndex = currentId ? this.tracks.findIndex(track => track.id === currentId) : this.tracks.length > 0 ? 0 : -1;
     if (this.shuffle) {

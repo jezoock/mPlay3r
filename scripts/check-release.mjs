@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderServiceWorker } from './build-sw.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -75,6 +76,14 @@ export function collectReleaseChecks() {
   const sw = readText('src/sw.js');
   if (sw.includes("'/css/") || sw.includes("'/icons/") || sw.includes("'/manifest.webmanifest'")) {
     errors.push('src/sw.js contains root-absolute cache entries; use relative "./..." paths');
+  }
+
+  // release.yml also runs this check before building: only verify a build that exists.
+  if (fs.existsSync(path.join(root, 'www/build'))) {
+    const built = fs.existsSync(path.join(root, 'www/sw.js')) ? readText('www/sw.js') : '';
+    if (built !== renderServiceWorker()) {
+      errors.push('www/sw.js does not match the files of www/: run "npm run build" (scripts/build-sw.mjs must follow stencil build)');
+    }
   }
 
   return {

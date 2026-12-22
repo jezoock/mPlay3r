@@ -1,5 +1,6 @@
 import { getFileExtension, isAudioFilename, isPlaylistFilename } from './format';
 import { parseFilenameMetadata } from './metadata';
+import { normalizeTrackInput } from './playlist-store';
 import type { Track, TrackInput } from './types';
 
 export interface ResolveTracksResult {
@@ -31,7 +32,7 @@ export function parseM3u(content: string, baseUrl?: string): TrackInput[] {
     }
 
     const src = resolveTrackSource(line, baseUrl);
-    const fallback = parseFilenameMetadata(line);
+    const fallback = parseEntryMetadata(line, baseUrl);
     tracks.push({
       src,
       title: pendingMeta?.title || fallback.title,
@@ -114,7 +115,7 @@ export function parsePls(content: string, baseUrl?: string): TrackInput[] {
     .filter(([, entry]) => Boolean(entry.file))
     .map(([, entry]) => {
       const file = entry.file as string;
-      const fallback = parseFilenameMetadata(file);
+      const fallback = parseEntryMetadata(file, baseUrl);
       let title = entry.title || fallback.title;
       let artist = fallback.artist;
       if (entry.title) {
@@ -150,9 +151,7 @@ export function parsePlaylistContent(content: string, filename = '', baseUrl?: s
  */
 export async function resolveTracksInput(input: TrackInput[] | string, fetcher?: typeof fetch): Promise<ResolveTracksResult> {
   if (Array.isArray(input)) {
-    return {
-      tracks: input.filter(item => Boolean(item && typeof item.src === 'string' && item.src.trim())),
-    };
+    return { tracks: normalizeTracks(input) };
   }
 
   if (typeof input !== 'string') {
@@ -170,11 +169,7 @@ export async function resolveTracksInput(input: TrackInput[] | string, fetcher?:
       if (!Array.isArray(parsed)) {
         return { tracks: [], error: 'invalid-json' };
       }
-      return {
-        tracks: parsed.filter((item): item is TrackInput =>
-          Boolean(item && typeof item === 'object' && typeof (item as TrackInput).src === 'string' && (item as TrackInput).src.trim()),
-        ),
-      };
+      return { tracks: normalizeTracks(parsed) };
     } catch {
       return { tracks: [], error: 'invalid-json' };
     }
@@ -202,16 +197,44 @@ export async function resolveTracksInput(input: TrackInput[] | string, fetcher?:
   return { tracks: [] };
 }
 
+function normalizeTracks(items: readonly unknown[]): TrackInput[] {
+  return items.map(normalizeTrackInput).filter((item): item is TrackInput => item !== null);
+}
+
 /** Serializes tracks into an extended M3U8 playlist string. */
 export function serializeM3u(tracks: readonly Track[]): string {
   const lines = ['#EXTM3U'];
   for (const track of tracks) {
     const secs = typeof track.duration === 'number' && Number.isFinite(track.duration) ? Math.round(track.duration) : -1;
     const label = track.artist ? `${track.artist} - ${track.title}` : track.title;
-    lines.push(`#EXTINF:${secs},${label}`);
-    lines.push(track.filePath || track.src);
+    lines.push(`#EXTINF:${secs},${singleLine(label)}`);
+    lines.push(toPlaylistEntry(track));
   }
   return `${lines.join('\n')}\n`;
+}
+
+/** A line break would split a playlist entry in two. */
+function singleLine(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ');
+}
+
+/** The location line of a track: its native path, else the name of the local file behind a `blob:` address. */
+function toPlaylistEntry(track: Track): string {
+  if (track.filePath) {
+    return singleLine(track.filePath);
+  }
+  if (!track.fileName || !track.src.startsWith('blob:')) {
+    return singleLine(track.src);
+  }
+  const name = singleLine(track.fileName);
+  // `./` keeps a leading `#` (comment), `[` (PLS sniffing) or space (trimmed) part of the file name.
+  return /^[#[\s]/.test(name) ? `./${name}` : name;
+}
+
+/** Fallback metadata of an entry: `#` and `?` only start a fragment or a query in a URL. */
+function parseEntryMetadata(entry: string, baseUrl?: string) {
+  const isUrl = /^(https?|blob|data|file|mplay3r):/i.test(entry) || (Boolean(baseUrl) && !isNativeFilePath(entry));
+  return parseFilenameMetadata(isUrl ? entry : entry.replace(/#/g, '%23').replace(/\?/g, '%3F'));
 }
 
 function isNativeFilePath(entry: string): boolean {

@@ -28,7 +28,9 @@ import type { MPlay3rPlugin, PluginHostAdapter, PluginManifest } from '../src/pl
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 /** Minimal ZIP builder (Stored method 0 or Deflate method 8) for testing local .zip plugin imports. */
-function buildZip(entries: Array<{ name: string; data: Uint8Array | string; deflate?: boolean }>): Uint8Array {
+function buildZip(
+  entries: Array<{ name: string; data: Uint8Array | string; deflate?: boolean; payload?: Uint8Array; declaredSize?: number }>,
+): Uint8Array {
   const encoder = new TextEncoder();
   const localChunks: Uint8Array[] = [];
   const cdChunks: Uint8Array[] = [];
@@ -37,7 +39,9 @@ function buildZip(entries: Array<{ name: string; data: Uint8Array | string; defl
   for (const item of entries) {
     const nameBytes = encoder.encode(item.name);
     const rawBytes = typeof item.data === 'string' ? encoder.encode(item.data) : item.data;
-    const payload = item.deflate ? new Uint8Array(deflateRawSync(rawBytes)) : rawBytes;
+    // `payload` and `declaredSize` let tests craft corrupted streams and lying headers.
+    const payload = item.payload ?? (item.deflate ? new Uint8Array(deflateRawSync(rawBytes)) : rawBytes);
+    const declaredSize = item.declaredSize ?? rawBytes.length;
     const method = item.deflate ? 8 : 0;
 
     const lfh = new Uint8Array(30 + nameBytes.length);
@@ -46,7 +50,7 @@ function buildZip(entries: Array<{ name: string; data: Uint8Array | string; defl
     lv.setUint16(4, 20, true);
     lv.setUint16(8, method, true);
     lv.setUint32(18, payload.length, true);
-    lv.setUint32(22, rawBytes.length, true);
+    lv.setUint32(22, declaredSize, true);
     lv.setUint16(26, nameBytes.length, true);
     lfh.set(nameBytes, 30);
 
@@ -59,7 +63,7 @@ function buildZip(entries: Array<{ name: string; data: Uint8Array | string; defl
     cv.setUint16(6, 20, true);
     cv.setUint16(10, method, true);
     cv.setUint32(20, payload.length, true);
-    cv.setUint32(24, rawBytes.length, true);
+    cv.setUint32(24, declaredSize, true);
     cv.setUint16(28, nameBytes.length, true);
     cv.setUint32(42, offset, true);
     cdh.set(nameBytes, 46);
@@ -489,6 +493,105 @@ describe('PR #8 Integrated Plugin Store & SHA-256 Registry', () => {
       const entries = await extractZipEntries(badZip);
       assert.equal(entries.size, 0);
       await assert.rejects(() => parseLocalPluginZip(badZip), PluginValidationError);
+    });
+  });
+
+  describe('local .zip limits against hostile archives', () => {
+    const MB = 1024 * 1024;
+
+    /** Runs `run` while counting the bytes that come out of every `DecompressionStream`. */
+    async function countInflatedBytes(run: () => Promise<void>): Promise<number> {
+      const Original = globalThis.DecompressionStream;
+      let produced = 0;
+      class CountingDecompressionStream {
+        readonly writable;
+        readonly readable;
+        constructor(format: ConstructorParameters<typeof Original>[0]) {
+          const inner = new Original(format);
+          this.writable = inner.writable;
+          this.readable = inner.readable.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, controller) {
+                produced += chunk.byteLength;
+                controller.enqueue(chunk);
+              },
+            }),
+          );
+        }
+      }
+      globalThis.DecompressionStream = CountingDecompressionStream as unknown as typeof Original;
+      try {
+        await run();
+      } finally {
+        globalThis.DecompressionStream = Original;
+      }
+      return produced;
+    }
+
+    it('stops inflating past the announced size when the header lies', async () => {
+      for (const declaredSize of [100, 10 * MB]) {
+        const zip = buildZip([{ name: 'bomb.js', data: new Uint8Array(64 * MB), deflate: true, declaredSize }]);
+        const produced = await countInflatedBytes(() => assert.rejects(() => extractZipEntries(zip), /does not match its declared size/));
+        assert.ok(produced < declaredSize + 6 * MB, `inflated ${produced} bytes`);
+      }
+    });
+
+    it('refuses an entry that announces more than the per-file limit', async () => {
+      const zip = buildZip([{ name: 'big.js', data: new Uint8Array(10 * MB + 1), deflate: true }]);
+      const produced = await countInflatedBytes(() => assert.rejects(() => extractZipEntries(zip), /10 MB per-file limit/));
+      assert.equal(produced, 0);
+    });
+
+    it('limits the total size of the archive, stored entries included', async () => {
+      const data = new Uint8Array(8 * MB);
+      for (const deflate of [true, false]) {
+        const zip = buildZip(['a.bin', 'b.bin', 'c.bin'].map(name => ({ name, data, deflate })));
+        await assert.rejects(() => extractZipEntries(zip), /20 MB limit/);
+      }
+    });
+
+    it('accepts entries right at the limits', async () => {
+      const data = new Uint8Array(10 * MB);
+      const zip = buildZip([
+        { name: 'a.bin', data, deflate: true },
+        { name: 'b.bin', data },
+      ]);
+      const entries = await extractZipEntries(zip);
+      assert.equal(entries.get('a.bin')?.byteLength, 10 * MB);
+      assert.equal(entries.get('b.bin')?.byteLength, 10 * MB);
+    });
+
+    it('limits the number of entries', async () => {
+      const files = (count: number) => Array.from({ length: count }, (_, i) => ({ name: `f${i}.txt`, data: 'x' }));
+      assert.equal((await extractZipEntries(buildZip(files(200)))).size, 200);
+      await assert.rejects(() => extractZipEntries(buildZip(files(201))), /200 entries/);
+    });
+
+    it('refuses entries whose real size differs from the announced one', async () => {
+      const data = 'export default 1;';
+      for (const deflate of [true, false]) {
+        for (const declaredSize of [data.length - 1, data.length + 1]) {
+          const zip = buildZip([{ name: 'index.js', data, deflate, declaredSize }]);
+          await assert.rejects(() => extractZipEntries(zip), /"index\.js" does not match its declared size/);
+        }
+      }
+    });
+
+    it('rejects corrupted or truncated compressed data with a clear error', async () => {
+      const data = 'export default { activate() {} };'.repeat(2000);
+      const valid = new Uint8Array(deflateRawSync(data));
+      const broken = {
+        corrupted: new Uint8Array(64).fill(0xff),
+        truncated: valid.subarray(0, valid.length >> 1),
+        empty: new Uint8Array(0),
+      };
+      for (const [label, payload] of Object.entries(broken)) {
+        const zip = buildZip([{ name: 'index.js', data, deflate: true, payload }]);
+        await assert.rejects(() => extractZipEntries(zip), /"index\.js" could not be decompressed/, label);
+      }
+      // A truncated archive file loses its End of Central Directory record.
+      const zip = buildZip([{ name: 'index.js', data, deflate: true }]);
+      await assert.rejects(() => extractZipEntries(zip.subarray(0, zip.length - 10)), /Invalid ZIP archive/);
     });
   });
 

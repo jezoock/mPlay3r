@@ -1,19 +1,29 @@
 use crate::streaming::{
-    is_supported_audio, mime_for_audio, parse_byte_range, read_file_chunk, scan_folder_recursive,
+    is_supported_audio, mime_for_audio, parse_byte_range, scan_folder_recursive,
 };
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
+
+/// Audio files are read and sent in blocks of this size, whatever the file or range length.
+const STREAM_BLOCK_BYTES: usize = 64 * 1024;
+
+/// Extra short-lived connections that may be told `503` politely once the server is full.
+const MAX_REJECTIONS_IN_FLIGHT: usize = 8;
+
+/// Time a client gets to send its request when the server is full and will answer `503` anyway.
+const REJECTION_TIMEOUT: Duration = Duration::from_secs(1);
+
 const DEFAULT_BROADCAST_JSON: &str =
     r#"{"roomName":"mPlay3r Listening Party","hostName":"Desktop Host","status":"stopped","positionSec":0,"playbackRate":1,"updatedAtMs":0}"#;
 
@@ -31,6 +41,260 @@ pub struct LanShareServerConfig {
 
 fn default_bind_address() -> String {
     "0.0.0.0".to_string()
+}
+
+/// Everything `start` accepts: the base configuration plus optional hardening settings, all of
+/// them flattened in the same JSON object (`allowedOrigins` sits next to `serverName`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanShareServerOptions {
+    #[serde(flatten)]
+    pub config: LanShareServerConfig,
+    /// Web origins allowed to read responses, e.g. `http://192.168.1.10:3333`.
+    /// Empty (the default) allows every origin; see [`cors_headers`] for the risk.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+}
+
+impl From<LanShareServerConfig> for LanShareServerOptions {
+    fn from(config: LanShareServerConfig) -> Self {
+        Self {
+            config,
+            allowed_origins: Vec::new(),
+        }
+    }
+}
+
+/// Resource limits of a running server. Internal: only tests use other values than the default.
+#[derive(Debug, Clone, Copy)]
+struct ServerLimits {
+    /// Connections served at once, SSE included. Each one costs a thread and up to two file
+    /// descriptors, and desktop systems may allow only 256 descriptors per process.
+    max_connections: usize,
+    /// Listening Party streams open at once. Kept below `max_connections` because they never end
+    /// by themselves and would otherwise leave no room for browsing and audio.
+    max_sse_clients: usize,
+    /// Time allowed to receive one complete request, headers and body.
+    request_timeout: Duration,
+    sse_keepalive: Duration,
+    pin: PinPolicy,
+}
+
+impl Default for ServerLimits {
+    fn default() -> Self {
+        Self {
+            max_connections: 64,
+            max_sse_clients: 32,
+            request_timeout: Duration::from_secs(10),
+            sse_keepalive: Duration::from_secs(10),
+            pin: PinPolicy::default(),
+        }
+    }
+}
+
+/// Delay imposed after wrong PINs: none below `failures_before_delay`, then `base_delay` doubled
+/// on each further failure up to `max_delay`.
+#[derive(Debug, Clone, Copy)]
+struct Backoff {
+    failures_before_delay: u32,
+    base_delay: Duration,
+    max_delay: Duration,
+}
+
+impl Backoff {
+    fn delay_after(&self, failures: u32) -> Duration {
+        let Some(doublings) = failures.checked_sub(self.failures_before_delay) else {
+            return Duration::ZERO;
+        };
+        self.base_delay
+            .saturating_mul(1u32 << doublings.min(31))
+            .min(self.max_delay)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PinPolicy {
+    per_address: Backoff,
+    global: Backoff,
+    /// An address without a new failure for this long starts afresh. Must exceed
+    /// `per_address.max_delay`, or waiting would be cheaper than respecting the delay.
+    forget_address_after: Duration,
+    /// The global failure count drops by one each time this elapses.
+    global_decay: Duration,
+    max_tracked_addresses: usize,
+}
+
+impl Default for PinPolicy {
+    /// One address gets 5 quick mistakes, then about 12 guesses per hour. Its failures decay
+    /// faster globally than it can add them, so a single device never reaches the global limit.
+    /// Many addresses together get 30 quick guesses, then about one per minute.
+    fn default() -> Self {
+        Self {
+            per_address: Backoff {
+                failures_before_delay: 5,
+                base_delay: Duration::from_secs(5),
+                max_delay: Duration::from_secs(300),
+            },
+            global: Backoff {
+                failures_before_delay: 30,
+                base_delay: Duration::from_secs(1),
+                max_delay: Duration::from_secs(60),
+            },
+            forget_address_after: Duration::from_secs(3600),
+            global_decay: Duration::from_secs(60),
+            max_tracked_addresses: 256,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PinVerdict {
+    Accepted,
+    Rejected,
+    Throttled { retry_after: Duration },
+}
+
+struct AddressFailures {
+    count: u32,
+    last_failure: Instant,
+    blocked_until: Instant,
+}
+
+#[derive(Default)]
+struct PinFailures {
+    by_address: HashMap<IpAddr, AddressFailures>,
+    global_count: u32,
+    /// Moment up to which `global_count` has been decayed; `None` before the first failure.
+    global_decayed_at: Option<Instant>,
+    global_blocked_until: Option<Instant>,
+}
+
+/// Limits PIN guessing per client address and across all addresses.
+struct PinGuard {
+    policy: PinPolicy,
+    failures: Mutex<PinFailures>,
+}
+
+impl PinGuard {
+    fn new(policy: PinPolicy) -> Self {
+        Self {
+            policy,
+            failures: Mutex::new(PinFailures::default()),
+        }
+    }
+
+    /// Runs `pin_matches` only when `address` may try now. The lock is held throughout, so
+    /// simultaneous requests cannot all slip in before the first failure is counted.
+    ///
+    /// A blocked address is refused even with the right PIN: answering differently would let it
+    /// keep guessing. Refused attempts are not counted, so an impatient client is not punished.
+    fn attempt(
+        &self,
+        address: IpAddr,
+        now: Instant,
+        pin_matches: impl FnOnce() -> bool,
+    ) -> PinVerdict {
+        // An IPv4 client reaching a dual-stack socket must not get a second identity.
+        let address = address.to_canonical();
+        let policy = &self.policy;
+        let mut failures = self.failures.lock().unwrap();
+        failures.forget_old(policy, now);
+
+        let blocked_until = failures
+            .by_address
+            .get(&address)
+            .map(|entry| entry.blocked_until)
+            .max(failures.global_blocked_until);
+        if let Some(until) = blocked_until.filter(|until| *until > now) {
+            return PinVerdict::Throttled {
+                retry_after: until.duration_since(now),
+            };
+        }
+
+        if pin_matches() {
+            // The global count stays: a legitimate login must not help an ongoing attack.
+            failures.by_address.remove(&address);
+            return PinVerdict::Accepted;
+        }
+        failures.record(policy, address, now);
+        PinVerdict::Rejected
+    }
+}
+
+impl PinFailures {
+    fn forget_old(&mut self, policy: &PinPolicy, now: Instant) {
+        self.by_address
+            .retain(|_, entry| now.duration_since(entry.last_failure) < policy.forget_address_after);
+
+        while let Some(since) = self.global_decayed_at {
+            if self.global_count == 0 {
+                self.global_decayed_at = None;
+            } else if now.duration_since(since) >= policy.global_decay {
+                self.global_count -= 1;
+                self.global_decayed_at = Some(since + policy.global_decay);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn record(&mut self, policy: &PinPolicy, address: IpAddr, now: Instant) {
+        // Safety net to bound memory: the global limit normally keeps the map far smaller.
+        if !self.by_address.contains_key(&address)
+            && self.by_address.len() >= policy.max_tracked_addresses
+        {
+            let oldest = self
+                .by_address
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_failure)
+                .map(|(oldest, _)| *oldest);
+            if let Some(oldest) = oldest {
+                self.by_address.remove(&oldest);
+            }
+        }
+
+        let entry = self.by_address.entry(address).or_insert(AddressFailures {
+            count: 0,
+            last_failure: now,
+            blocked_until: now,
+        });
+        entry.count = entry.count.saturating_add(1);
+        entry.last_failure = now;
+        entry.blocked_until = now + policy.per_address.delay_after(entry.count);
+
+        self.global_count = self.global_count.saturating_add(1);
+        self.global_decayed_at.get_or_insert(now);
+        self.global_blocked_until = Some(now + policy.global.delay_after(self.global_count));
+    }
+}
+
+/// Counts how many of a bounded resource are in use; a [`Slot`] gives its place back when dropped.
+struct Slots {
+    used: Arc<AtomicUsize>,
+    max: usize,
+}
+
+struct Slot(Arc<AtomicUsize>);
+
+impl Slots {
+    fn new(max: usize) -> Self {
+        Self {
+            used: Arc::new(AtomicUsize::new(0)),
+            max,
+        }
+    }
+
+    fn try_acquire(&self) -> Option<Slot> {
+        let slot = Slot(Arc::clone(&self.used));
+        // Dropping `slot` undoes the increment when the limit is exceeded.
+        (self.used.fetch_add(1, Ordering::SeqCst) < self.max).then_some(slot)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -282,8 +546,13 @@ struct SharedServerState {
     server_name: String,
     pin: String,
     bearer_token: String,
+    allowed_origins: Vec<String>,
     index: LibraryIndex,
     broadcast: BroadcastHub,
+    limits: ServerLimits,
+    pin_guard: PinGuard,
+    sse_slots: Slots,
+    shutdown: Arc<AtomicBool>,
 }
 
 struct ActiveLanServer {
@@ -335,7 +604,24 @@ impl Drop for ActiveLanServer {
 pub struct LanServerManager(Mutex<Option<ActiveLanServer>>);
 
 impl LanServerManager {
-    pub fn start(&self, config: LanShareServerConfig) -> Result<LanShareServerStatus, String> {
+    /// Accepts a plain [`LanShareServerConfig`] or the extended [`LanShareServerOptions`].
+    pub fn start(
+        &self,
+        options: impl Into<LanShareServerOptions>,
+    ) -> Result<LanShareServerStatus, String> {
+        self.start_with_limits(options.into(), ServerLimits::default())
+    }
+
+    fn start_with_limits(
+        &self,
+        options: LanShareServerOptions,
+        limits: ServerLimits,
+    ) -> Result<LanShareServerStatus, String> {
+        let LanShareServerOptions {
+            config,
+            allowed_origins,
+        } = options;
+        let allowed_origins = normalize_origins(&allowed_origins)?;
         if config.pin.trim().len() < 4 {
             return Err("LAN PIN must be at least 4 characters.".to_string());
         }
@@ -379,17 +665,24 @@ impl LanServerManager {
         let url = format!("http://{advertised_host}:{}", local_addr.port());
 
         let broadcast = BroadcastHub::new();
+        let shutdown = Arc::new(AtomicBool::new(false));
         let state = Arc::new(SharedServerState {
             server_name: server_name.clone(),
             pin: config.pin.trim().to_string(),
             bearer_token: config.bearer_token.trim().to_string(),
+            allowed_origins,
             index,
             broadcast: broadcast.clone(),
+            limits,
+            pin_guard: PinGuard::new(limits.pin),
+            sse_slots: Slots::new(limits.max_sse_clients),
+            shutdown: Arc::clone(&shutdown),
         });
-        let shutdown = Arc::new(AtomicBool::new(false));
         let loop_shutdown = Arc::clone(&shutdown);
 
         let worker = thread::spawn(move || {
+            let connections = Slots::new(limits.max_connections);
+            let rejections = Slots::new(MAX_REJECTIONS_IN_FLIGHT);
             for incoming in listener.incoming() {
                 if loop_shutdown.load(Ordering::SeqCst) {
                     break;
@@ -397,10 +690,7 @@ impl LanServerManager {
                 let Ok(stream) = incoming else {
                     continue;
                 };
-                let req_state = Arc::clone(&state);
-                thread::spawn(move || {
-                    let _ = handle_connection(stream, &req_state);
-                });
+                dispatch_connection(stream, &state, &connections, &rejections);
             }
         });
 
@@ -489,15 +779,26 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Option<ParsedRequest> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+/// Reads whatever has arrived, waiting no later than `deadline`.
+fn read_before(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> std::io::Result<usize> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(std::io::ErrorKind::TimedOut.into());
+    }
+    stream.set_read_timeout(Some(remaining))?;
+    stream.read(buf)
+}
+
+/// Reads one request. `timeout` covers all of it, so sending it byte by byte gains no time.
+fn read_http_request(stream: &mut TcpStream, timeout: Duration) -> Option<ParsedRequest> {
+    let deadline = Instant::now() + timeout;
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
     let mut buf = Vec::with_capacity(2048);
     let mut temp = [0u8; 1024];
     let header_end;
     loop {
-        let n = stream.read(&mut temp).ok()?;
+        let n = read_before(stream, &mut temp, deadline).ok()?;
         if n == 0 {
             return None;
         }
@@ -532,7 +833,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<ParsedRequest> {
         .min(MAX_REQUEST_BYTES);
 
     while buf.len() < header_end + content_len {
-        let n = stream.read(&mut temp).ok()?;
+        let n = read_before(stream, &mut temp, deadline).ok()?;
         if n == 0 {
             break;
         }
@@ -597,35 +898,138 @@ fn is_authenticated(req: &ParsedRequest, expected_token: &str) -> bool {
     false
 }
 
-fn write_response(
-    stream: &mut TcpStream,
+/// Checks the configured origins and puts them in the form browsers send (`scheme://host[:port]`).
+fn normalize_origins(raw: &[String]) -> Result<Vec<String>, String> {
+    raw.iter()
+        .map(|entry| {
+            let origin = entry.trim().trim_end_matches('/').to_ascii_lowercase();
+            let valid = origin.split_once("://").is_some_and(|(scheme, host)| {
+                !scheme.is_empty()
+                    && !host.is_empty()
+                    && !host.contains(['/', '*', ','])
+                    && origin.chars().all(|c| c.is_ascii_graphic())
+            });
+            if valid {
+                Ok(origin)
+            } else {
+                Err(format!("Invalid allowed origin: {entry:?}"))
+            }
+        })
+        .collect()
+}
+
+/// CORS headers for a request coming from `origin`.
+///
+/// Without a configured list, every origin is allowed, because the web clients of the external
+/// addons are served from addresses this server cannot know. The risk: any web page opened on a
+/// device of the network can call this server from that device and read the answers, including
+/// the token returned by `/api/auth`. The PIN is then the only barrier, and [`PinGuard`] what
+/// keeps a page from guessing it. With a list, browsers hide the responses from other origins.
+/// CORS only binds browsers: it never replaces the PIN or the token.
+fn cors_headers(allowed: &[String], origin: Option<&str>) -> String {
+    if allowed.is_empty() {
+        return "Access-Control-Allow-Origin: *\r\n".to_string();
+    }
+    match origin.and_then(|origin| allowed.iter().find(|a| a.eq_ignore_ascii_case(origin))) {
+        Some(origin) => format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"),
+        None => "Vary: Origin\r\n".to_string(),
+    }
+}
+
+/// A connection being answered, with the CORS headers that apply to its request.
+struct Client {
+    stream: TcpStream,
+    cors: String,
+}
+
+impl Client {
+    fn new(stream: TcpStream, state: &SharedServerState, req: Option<&ParsedRequest>) -> Self {
+        let origin = req.and_then(|r| r.headers.get("origin")).map(String::as_str);
+        Self {
+            stream,
+            cors: cors_headers(&state.allowed_origins, origin),
+        }
+    }
+}
+
+fn write_head(
+    client: &mut Client,
     status: &str,
     content_type: &str,
-    body: &[u8],
+    content_length: u64,
     extra_headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
     let mut head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Range\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n",
-        body.len()
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{}Access-Control-Allow-Headers: Authorization, Content-Type, Range\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n",
+        client.cors
     );
     for (k, v) in extra_headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
-    stream.flush()
+    client.stream.write_all(head.as_bytes())
 }
 
-fn write_json(stream: &mut TcpStream, status: &str, value: &serde_json::Value) -> std::io::Result<()> {
+fn write_response(
+    client: &mut Client,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+    extra_headers: &[(&str, &str)],
+) -> std::io::Result<()> {
+    write_head(client, status, content_type, body.len() as u64, extra_headers)?;
+    client.stream.write_all(body)?;
+    client.stream.flush()
+}
+
+fn write_json(client: &mut Client, status: &str, value: &serde_json::Value) -> std::io::Result<()> {
     let payload = value.to_string();
     write_response(
-        stream,
+        client,
         status,
         "application/json; charset=utf-8",
         payload.as_bytes(),
         &[],
     )
+}
+
+/// Answers with an error the client may retry after `retry_after`, rounded up to whole seconds.
+fn write_retry_later(
+    client: &mut Client,
+    status: &str,
+    message: &str,
+    retry_after: Duration,
+) -> std::io::Result<()> {
+    let seconds = retry_after.as_millis().div_ceil(1000).max(1).to_string();
+    let payload = serde_json::json!({ "error": message }).to_string();
+    write_response(
+        client,
+        status,
+        "application/json; charset=utf-8",
+        payload.as_bytes(),
+        &[
+            ("Retry-After", &seconds),
+            // Without this, a web client on another origin cannot read the header.
+            ("Access-Control-Expose-Headers", "Retry-After"),
+        ],
+    )
+}
+
+fn write_busy(client: &mut Client) -> std::io::Result<()> {
+    write_retry_later(
+        client,
+        "503 Service Unavailable",
+        "Too many connections, try again later",
+        Duration::from_secs(5),
+    )
+}
+
+/// Answers `503` once the request is read: closing earlier could reset the connection before the
+/// client sees the response.
+fn reject_connection(mut stream: TcpStream, state: &SharedServerState) -> std::io::Result<()> {
+    let timeout = state.limits.request_timeout.min(REJECTION_TIMEOUT);
+    let req = read_http_request(&mut stream, timeout);
+    write_busy(&mut Client::new(stream, state, req.as_ref()))
 }
 
 fn now_ms() -> u64 {
@@ -635,18 +1039,52 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Hands an accepted connection to its own thread, or refuses it when the server is full.
+fn dispatch_connection(
+    stream: TcpStream,
+    state: &Arc<SharedServerState>,
+    connections: &Slots,
+    rejections: &Slots,
+) {
+    if let Some(slot) = connections.try_acquire() {
+        spawn_handler(stream, state, slot, handle_connection);
+    } else if let Some(slot) = rejections.try_acquire() {
+        spawn_handler(stream, state, slot, reject_connection);
+    } else {
+        // Flooded: the answer fits in the empty send buffer, so this does not block.
+        let _ = write_busy(&mut Client::new(stream, state, None));
+    }
+}
+
+fn spawn_handler(
+    stream: TcpStream,
+    state: &Arc<SharedServerState>,
+    slot: Slot,
+    handler: fn(TcpStream, &SharedServerState) -> std::io::Result<()>,
+) {
+    let state = Arc::clone(state);
+    // Unlike `thread::spawn`, this drops the connection instead of panicking when the system
+    // refuses a new thread.
+    let _ = thread::Builder::new().spawn(move || {
+        let _slot = slot;
+        let _ = handler(stream, &state);
+    });
+}
+
 fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::io::Result<()> {
-    let Some(req) = read_http_request(&mut stream) else {
+    let address = stream.peer_addr()?.ip();
+    let Some(req) = read_http_request(&mut stream, state.limits.request_timeout) else {
         return Ok(());
     };
+    let mut client = Client::new(stream, state, Some(&req));
 
     if req.method == "OPTIONS" {
-        return write_response(&mut stream, "204 No Content", "text/plain", &[], &[]);
+        return write_response(&mut client, "204 No Content", "text/plain", &[], &[]);
     }
 
     if has_traversal_segments(&req.raw_target) || has_traversal_segments(&req.path) {
         return write_json(
-            &mut stream,
+            &mut client,
             "403 Forbidden",
             &serde_json::json!({ "error": "Path traversal is forbidden" }),
         );
@@ -661,7 +1099,7 @@ fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::i
             state.index.allowed_roots.len()
         );
         return write_response(
-            &mut stream,
+            &mut client,
             "200 OK",
             "text/html; charset=utf-8",
             html.as_bytes(),
@@ -671,7 +1109,7 @@ fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::i
 
     if req.method == "GET" && req.path == "/api/info" {
         return write_json(
-            &mut stream,
+            &mut client,
             "200 OK",
             &serde_json::json!({
                 "name": state.server_name,
@@ -688,26 +1126,40 @@ fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::i
             .ok()
             .and_then(|v| v.get("pin").and_then(|p| p.as_str()).map(ToString::to_string))
             .unwrap_or_default();
-        if !submitted_pin.is_empty() && constant_time_eq(submitted_pin.as_bytes(), state.pin.as_bytes()) {
-            return write_json(
-                &mut stream,
+        // A request without a PIN is not a guess: it is refused without being counted.
+        let verdict = if submitted_pin.is_empty() {
+            PinVerdict::Rejected
+        } else {
+            state.pin_guard.attempt(address, Instant::now(), || {
+                constant_time_eq(submitted_pin.as_bytes(), state.pin.as_bytes())
+            })
+        };
+        return match verdict {
+            PinVerdict::Accepted => write_json(
+                &mut client,
                 "200 OK",
                 &serde_json::json!({
                     "token": state.bearer_token,
                     "name": state.server_name,
                 }),
-            );
-        }
-        return write_json(
-            &mut stream,
-            "401 Unauthorized",
-            &serde_json::json!({ "error": "Invalid PIN" }),
-        );
+            ),
+            PinVerdict::Rejected => write_json(
+                &mut client,
+                "401 Unauthorized",
+                &serde_json::json!({ "error": "Invalid PIN" }),
+            ),
+            PinVerdict::Throttled { retry_after } => write_retry_later(
+                &mut client,
+                "429 Too Many Requests",
+                "Too many PIN attempts, try again later",
+                retry_after,
+            ),
+        };
     }
 
     if !is_authenticated(&req, &state.bearer_token) {
         return write_response(
-            &mut stream,
+            &mut client,
             "401 Unauthorized",
             "application/json; charset=utf-8",
             br#"{"error":"Unauthorized: valid Bearer token required"}"#,
@@ -716,17 +1168,17 @@ fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::i
     }
 
     if req.method == "GET" && req.path == "/api/library" {
-        return handle_library(&mut stream, &req, state);
+        return handle_library(&mut client, &req, state);
     }
 
     if req.method == "GET" && req.path == "/api/playlists" {
-        return handle_playlists(&mut stream, state);
+        return handle_playlists(&mut client, state);
     }
 
     if req.method == "GET" && req.path == "/api/broadcast/state" {
         let (_, json, _) = state.broadcast.current();
         return write_response(
-            &mut stream,
+            &mut client,
             "200 OK",
             "application/json; charset=utf-8",
             json.as_bytes(),
@@ -738,21 +1190,21 @@ fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::i
         let parsed: Result<serde_json::Value, _> = serde_json::from_str(&req.body);
         let Ok(val) = parsed else {
             return write_json(
-                &mut stream,
+                &mut client,
                 "400 Bad Request",
                 &serde_json::json!({ "error": "Broadcast state must be valid JSON" }),
             );
         };
         if !val.is_object() {
             return write_json(
-                &mut stream,
+                &mut client,
                 "400 Bad Request",
                 &serde_json::json!({ "error": "Broadcast state must be a JSON object" }),
             );
         }
         let (_, json, _) = state.broadcast.update(&val.to_string());
         return write_response(
-            &mut stream,
+            &mut client,
             "200 OK",
             "application/json; charset=utf-8",
             json.as_bytes(),
@@ -761,14 +1213,14 @@ fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::i
     }
 
     if req.method == "GET" && req.path == "/api/broadcast/events" {
-        return handle_broadcast_sse(&mut stream, state);
+        return handle_broadcast_sse(&mut client, state);
     }
 
     if req.method == "GET" {
         if let Some(track_id) = req.path.strip_prefix("/api/stream/") {
             let Some(&idx) = state.index.tracks_by_id.get(track_id.trim()) else {
                 return write_json(
-                    &mut stream,
+                    &mut client,
                     "404 Not Found",
                     &serde_json::json!({ "error": "Track not found" }),
                 );
@@ -776,24 +1228,24 @@ fn handle_connection(mut stream: TcpStream, state: &SharedServerState) -> std::i
             let track = &state.index.tracks[idx];
             if !state.index.is_path_inside_allowlist(&track.canonical_path) {
                 return write_json(
-                    &mut stream,
+                    &mut client,
                     "403 Forbidden",
                     &serde_json::json!({ "error": "File outside shared folder allowlist" }),
                 );
             }
-            return stream_audio_file(&mut stream, &req, &track.canonical_path);
+            return stream_audio_file(&mut client, &req, &track.canonical_path, &state.shutdown);
         }
     }
 
     write_json(
-        &mut stream,
+        &mut client,
         "404 Not Found",
         &serde_json::json!({ "error": "Endpoint not found" }),
     )
 }
 
 fn handle_library(
-    stream: &mut TcpStream,
+    client: &mut Client,
     req: &ParsedRequest,
     state: &SharedServerState,
 ) -> std::io::Result<()> {
@@ -856,7 +1308,7 @@ fn handle_library(
         .collect();
 
     write_json(
-        stream,
+        client,
         "200 OK",
         &serde_json::json!({
             "serverName": state.server_name,
@@ -872,7 +1324,7 @@ fn handle_library(
     )
 }
 
-fn handle_playlists(stream: &mut TcpStream, state: &SharedServerState) -> std::io::Result<()> {
+fn handle_playlists(client: &mut Client, state: &SharedServerState) -> std::io::Result<()> {
     let playlists: Vec<serde_json::Value> = state
         .index
         .playlists
@@ -902,51 +1354,74 @@ fn handle_playlists(stream: &mut TcpStream, state: &SharedServerState) -> std::i
         })
         .collect();
 
-    write_json(stream, "200 OK", &serde_json::json!({ "playlists": playlists }))
+    write_json(client, "200 OK", &serde_json::json!({ "playlists": playlists }))
 }
 
 fn stream_audio_file(
-    stream: &mut TcpStream,
+    client: &mut Client,
     req: &ParsedRequest,
     path: &Path,
+    shutdown: &AtomicBool,
 ) -> std::io::Result<()> {
-    let Ok(meta) = fs::metadata(path) else {
+    let opened = File::open(path).and_then(|file| Ok((file.metadata()?.len(), file)));
+    let Ok((total, mut file)) = opened else {
         return write_json(
-            stream,
+            client,
             "404 Not Found",
             &serde_json::json!({ "error": "File not found" }),
         );
     };
-    let total = meta.len();
     let mime = mime_for_audio(path);
 
     if let Some(range_header) = req.headers.get("range") {
         let Some((start, end)) = parse_byte_range(range_header, total) else {
             let cr = format!("bytes */{total}");
             return write_response(
-                stream,
+                client,
                 "416 Range Not Satisfiable",
                 "text/plain",
                 b"Invalid Range",
                 &[("Content-Range", &cr)],
             );
         };
-        let chunk = read_file_chunk(path, start, end)?;
+        file.seek(SeekFrom::Start(start))?;
+        let length = end - start + 1;
         let cr = format!("bytes {start}-{end}/{total}");
-        return write_response(
-            stream,
+        write_head(
+            client,
             "206 Partial Content",
             mime,
-            &chunk,
+            length,
             &[("Accept-Ranges", "bytes"), ("Content-Range", &cr)],
-        );
+        )?;
+        return copy_in_blocks(&mut file, &mut client.stream, length, shutdown);
     }
 
-    if total == 0 {
-        return write_response(stream, "200 OK", mime, &[], &[("Accept-Ranges", "bytes")]);
+    write_head(client, "200 OK", mime, total, &[("Accept-Ranges", "bytes")])?;
+    copy_in_blocks(&mut file, &mut client.stream, total, shutdown)
+}
+
+/// Sends exactly `length` bytes through one [`STREAM_BLOCK_BYTES`] buffer. An error, a file cut
+/// short or a server being stopped ends the connection early, which the client detects from
+/// `Content-Length`.
+fn copy_in_blocks(
+    source: &mut impl Read,
+    target: &mut impl Write,
+    length: u64,
+    shutdown: &AtomicBool,
+) -> std::io::Result<()> {
+    let mut block = vec![0u8; STREAM_BLOCK_BYTES];
+    let mut remaining = length;
+    while remaining > 0 {
+        if shutdown.load(Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::ConnectionAborted.into());
+        }
+        let size = remaining.min(STREAM_BLOCK_BYTES as u64) as usize;
+        source.read_exact(&mut block[..size])?;
+        target.write_all(&block[..size])?;
+        remaining -= size as u64;
     }
-    let data = read_file_chunk(path, 0, total - 1)?;
-    write_response(stream, "200 OK", mime, &data, &[("Accept-Ranges", "bytes")])
+    target.flush()
 }
 
 fn format_sse_sync(rev: u64, state_json: &str, listeners: usize) -> String {
@@ -956,13 +1431,18 @@ fn format_sse_sync(rev: u64, state_json: &str, listeners: usize) -> String {
     )
 }
 
-fn handle_broadcast_sse(stream: &mut TcpStream, state: &SharedServerState) -> std::io::Result<()> {
+fn handle_broadcast_sse(client: &mut Client, state: &SharedServerState) -> std::io::Result<()> {
+    let Some(_slot) = state.sse_slots.try_acquire() else {
+        return write_busy(client);
+    };
+    let cors = &client.cors;
+    let stream = &mut client.stream;
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let listeners = state.broadcast.register_listener();
     let (mut last_rev, initial_json, _) = state.broadcast.current();
     let first_frame = format_sse_sync(last_rev, &initial_json, listeners);
     let initial_payload = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n{first_frame}"
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n{cors}\r\n{first_frame}"
     );
     if stream.write_all(initial_payload.as_bytes()).is_err() || stream.flush().is_err() {
         state.broadcast.unregister_listener();
@@ -970,7 +1450,7 @@ fn handle_broadcast_sse(stream: &mut TcpStream, state: &SharedServerState) -> st
     }
 
     loop {
-        match state.broadcast.wait_next(last_rev, Duration::from_secs(10)) {
+        match state.broadcast.wait_next(last_rev, state.limits.sse_keepalive) {
             Some((_, _, _, true)) => break,
             Some((rev, json, count, false)) => {
                 last_rev = rev;
@@ -1170,5 +1650,610 @@ mod tests {
             bearer_token: "valid-length-token-123456".to_string(),
         });
         assert!(err.is_err());
+    }
+
+    const TOKEN: &str = "desktop-lan-secret-token-99";
+
+    fn config(dir: &Path, pin: &str) -> LanShareServerConfig {
+        LanShareServerConfig {
+            server_name: "Hardening".to_string(),
+            port: 0,
+            bind_address: "127.0.0.1".to_string(),
+            shared_folders: vec![dir.to_string_lossy().to_string()],
+            pin: pin.to_string(),
+            bearer_token: TOKEN.to_string(),
+        }
+    }
+
+    fn start_limited(mgr: &LanServerManager, dir: &Path, pin: &str, limits: ServerLimits) -> u16 {
+        mgr.start_with_limits(config(dir, pin).into(), limits)
+            .unwrap()
+            .port
+            .unwrap()
+    }
+
+    fn try_pin(port: u16, pin: &str) -> String {
+        let body = format!(r#"{{"pin":"{pin}"}}"#);
+        http_raw(
+            port,
+            &format!(
+                "POST /api/auth HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    }
+
+    fn header<'a>(response: &'a str, name: &str) -> Option<&'a str> {
+        let head = response.split("\r\n\r\n").next()?;
+        head.lines()
+            .filter_map(|line| line.split_once(": "))
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    }
+
+    /// Polls until `check` holds, for effects that follow a closed connection with a short delay.
+    fn eventually(mut check: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if check() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// Opens a connection, sends `request`, and reads until the response contains `expected`.
+    fn open_until(port: u16, request: &str, expected: &str) -> (TcpStream, String) {
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        sock.write_all(request.as_bytes()).unwrap();
+        let mut text = String::new();
+        let mut buf = [0u8; 1024];
+        while !text.contains(expected) {
+            match sock.read(&mut buf) {
+                Ok(n) if n > 0 => text.push_str(&String::from_utf8_lossy(&buf[..n])),
+                _ => break,
+            }
+        }
+        (sock, text)
+    }
+
+    fn open_sse(port: u16) -> (TcpStream, String) {
+        open_until(
+            port,
+            &format!("GET /api/broadcast/events?token={TOKEN} HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            "\n\n",
+        )
+    }
+
+    #[test]
+    fn brute_forcing_the_pin_over_http_is_throttled() {
+        let dir = temp_dir("bruteforce");
+        let mgr = LanServerManager::default();
+        let port = mgr.start(config(&dir, "1999")).unwrap().port.unwrap();
+
+        let mut compared = 0;
+        for guess in 0..2000 {
+            let response = try_pin(port, &format!("{guess:04}"));
+            assert!(!response.contains(TOKEN), "PIN found after {} attempts", guess + 1);
+            if response.starts_with("HTTP/1.1 429 Too Many Requests\r\n") {
+                let retry_after: u64 = header(&response, "Retry-After").unwrap().parse().unwrap();
+                assert!((1..=300).contains(&retry_after), "Retry-After: {retry_after}");
+            } else {
+                assert!(response.starts_with("HTTP/1.1 401 Unauthorized\r\n"));
+                compared += 1;
+            }
+        }
+        assert!(compared <= 24, "{compared} guesses were compared");
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn right_pin_works_again_over_http_after_the_delay() {
+        let dir = temp_dir("pin_delay");
+        let mgr = LanServerManager::default();
+        let delay = Duration::from_millis(500);
+        let mut limits = ServerLimits::default();
+        limits.pin.per_address = Backoff {
+            failures_before_delay: 2,
+            base_delay: delay,
+            max_delay: delay,
+        };
+        let port = start_limited(&mgr, &dir, "654321", limits);
+
+        assert!(try_pin(port, "000000").starts_with("HTTP/1.1 401"));
+        let last_failure = Instant::now();
+        assert!(try_pin(port, "000001").starts_with("HTTP/1.1 401"));
+        let refused = try_pin(port, "654321");
+        // The assertion only makes sense if the machine was not too slow to reach it in time.
+        if last_failure.elapsed() < delay {
+            assert!(refused.starts_with("HTTP/1.1 429"), "{refused}");
+            assert_eq!(header(&refused, "Retry-After"), Some("1"));
+        }
+
+        thread::sleep(delay);
+        assert!(try_pin(port, "654321").contains(TOKEN));
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    fn address(n: u32) -> IpAddr {
+        IpAddr::from((0x0a00_0000 + n).to_be_bytes())
+    }
+
+    /// One wrong guess; returns the verdict and whether the PIN was actually compared.
+    fn wrong_guess(guard: &PinGuard, from: IpAddr, now: Instant) -> (PinVerdict, bool) {
+        let mut compared = false;
+        let verdict = guard.attempt(from, now, || {
+            compared = true;
+            false
+        });
+        (verdict, compared)
+    }
+
+    fn throttled(seconds: u64) -> PinVerdict {
+        PinVerdict::Throttled {
+            retry_after: Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn pin_delay_grows_per_address_and_spares_other_addresses() {
+        let guard = PinGuard::new(PinPolicy::default());
+        let mut now = Instant::now();
+        for _ in 0..4 {
+            assert_eq!(wrong_guess(&guard, address(1), now), (PinVerdict::Rejected, true));
+        }
+        for delay in [5, 10, 20, 40, 80, 160, 300, 300] {
+            assert_eq!(wrong_guess(&guard, address(1), now), (PinVerdict::Rejected, true));
+            assert_eq!(wrong_guess(&guard, address(1), now), (throttled(delay), false));
+            // Even the right PIN is refused, and refusals do not extend the delay.
+            let almost = now + Duration::from_secs(delay - 1);
+            assert_eq!(guard.attempt(address(1), almost, || true), throttled(1));
+            assert_eq!(guard.attempt(address(2), now, || true), PinVerdict::Accepted);
+            now += Duration::from_secs(delay);
+        }
+        assert_eq!(guard.attempt(address(1), now, || true), PinVerdict::Accepted);
+    }
+
+    #[test]
+    fn pin_success_resets_the_address_but_not_the_global_count() {
+        let guard = PinGuard::new(PinPolicy::default());
+        let now = Instant::now();
+        for round in 1..=6 {
+            for _ in 0..4 {
+                assert_eq!(wrong_guess(&guard, address(1), now).0, PinVerdict::Rejected);
+            }
+            assert_eq!(guard.attempt(address(1), now, || true), PinVerdict::Accepted);
+            assert_eq!(guard.failures.lock().unwrap().global_count, round * 4);
+        }
+    }
+
+    #[test]
+    fn an_ipv4_address_mapped_to_ipv6_is_the_same_client() {
+        let guard = PinGuard::new(PinPolicy::default());
+        let now = Instant::now();
+        for _ in 0..5 {
+            wrong_guess(&guard, "10.0.0.1".parse().unwrap(), now);
+        }
+        assert_eq!(
+            guard.attempt("::ffff:10.0.0.1".parse().unwrap(), now, || true),
+            throttled(5)
+        );
+    }
+
+    #[test]
+    fn a_single_address_guessing_for_days_never_blocks_the_others() {
+        let guard = PinGuard::new(PinPolicy::default());
+        let start = Instant::now();
+        let mut compared = 0;
+        for second in 0..2 * 24 * 3600 {
+            let now = start + Duration::from_secs(second);
+            compared += u32::from(wrong_guess(&guard, address(1), now).1);
+            assert_eq!(guard.attempt(address(2), now, || true), PinVerdict::Accepted);
+        }
+        assert!(compared <= 48 * 12 + 12, "{compared} guesses in two days");
+    }
+
+    #[test]
+    fn many_addresses_together_hit_the_global_limit_which_then_recovers() {
+        let guard = PinGuard::new(PinPolicy::default());
+        let start = Instant::now();
+        // A fresh address for every guess, as an attacker owning a whole subnet could do.
+        let burst = (0..2000)
+            .filter(|n| wrong_guess(&guard, address(*n), start).1)
+            .count();
+        assert_eq!(burst, 30);
+        assert_eq!(guard.attempt(address(5000), start, || true), throttled(1));
+
+        let mut compared = 0;
+        for second in 0..24 * 3600 {
+            let now = start + Duration::from_secs(second);
+            let from = address(10_000 + second as u32);
+            compared += u32::from(wrong_guess(&guard, from, now).1);
+        }
+        assert!(compared <= 24 * 60 + 40, "{compared} guesses in one day");
+        assert!(guard.failures.lock().unwrap().by_address.len() <= 100);
+
+        let after = start + Duration::from_secs(24 * 3600) + MINUTE;
+        assert_eq!(guard.attempt(address(1), after, || true), PinVerdict::Accepted);
+        // Once the attack stops, the whole allowance comes back.
+        let later = after + 40 * MINUTE;
+        for _ in 0..4 {
+            assert_eq!(wrong_guess(&guard, address(2), later).0, PinVerdict::Rejected);
+        }
+        assert_eq!(guard.failures.lock().unwrap().global_count, 4);
+    }
+
+    #[test]
+    fn pin_failure_memory_is_bounded_and_forgotten() {
+        let mut policy = PinPolicy::default();
+        policy.global.failures_before_delay = u32::MAX;
+        let guard = PinGuard::new(policy);
+        let start = Instant::now();
+        for n in 0..5000 {
+            let now = start + Duration::from_millis(u64::from(n));
+            assert!(wrong_guess(&guard, address(n), now).1);
+        }
+        {
+            let failures = guard.failures.lock().unwrap();
+            assert_eq!(failures.by_address.len(), policy.max_tracked_addresses);
+            assert!(failures.by_address.contains_key(&address(4999)));
+            assert!(!failures.by_address.contains_key(&address(0)));
+        }
+        guard.attempt(address(1), start + 61 * MINUTE, || true);
+        assert!(guard.failures.lock().unwrap().by_address.is_empty());
+    }
+
+    #[test]
+    fn simultaneous_guesses_do_not_bypass_the_limit() {
+        let guard = PinGuard::new(PinPolicy::default());
+        let now = Instant::now();
+        let compared = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for _ in 0..32 {
+                scope.spawn(|| {
+                    guard.attempt(address(1), now, || {
+                        compared.fetch_add(1, Ordering::SeqCst);
+                        false
+                    })
+                });
+            }
+        });
+        assert_eq!(compared.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn connections_beyond_the_cap_get_503_until_one_is_released() {
+        let dir = temp_dir("conn_cap");
+        let mgr = LanServerManager::default();
+        let limits = ServerLimits {
+            max_connections: 3,
+            ..ServerLimits::default()
+        };
+        let port = start_limited(&mgr, &dir, "654321", limits);
+        let info = "GET /api/info HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+        // The accept loop is sequential: these three are counted before any later connection.
+        let mut idle: Vec<TcpStream> = (0..3)
+            .map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap())
+            .collect();
+        for _ in 0..5 {
+            let refused = http_raw(port, info);
+            assert!(refused.starts_with("HTTP/1.1 503 Service Unavailable\r\n"), "{refused}");
+            assert!(header(&refused, "Retry-After").is_some());
+        }
+
+        // Clients that were already accepted are still served.
+        let mut served = idle.pop().unwrap();
+        served.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        served.write_all(info.as_bytes()).unwrap();
+        let mut response = String::new();
+        served.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+
+        assert!(eventually(|| http_raw(port, info).starts_with("HTTP/1.1 200 OK")));
+        drop(idle);
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sse_clients_beyond_the_cap_get_503_and_stop_stays_fast() {
+        let dir = temp_dir("sse_cap");
+        let mgr = LanServerManager::default();
+        let limits = ServerLimits {
+            max_sse_clients: 2,
+            sse_keepalive: Duration::from_millis(20),
+            ..ServerLimits::default()
+        };
+        let port = start_limited(&mgr, &dir, "654321", limits);
+
+        let (first, first_text) = open_sse(port);
+        let (_second, second_text) = open_sse(port);
+        assert!(first_text.contains("event: sync"));
+        assert!(second_text.contains("\"listeners\":2"));
+        let (_, refused) = open_sse(port);
+        assert!(refused.starts_with("HTTP/1.1 503 Service Unavailable\r\n"), "{refused}");
+        // Ordinary requests still go through.
+        assert!(http_raw(port, "GET /api/info HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 200 OK"));
+
+        drop(first);
+        let mut third = None;
+        assert!(eventually(|| {
+            let (sock, text) = open_sse(port);
+            third = Some(sock);
+            text.contains("event: sync")
+        }));
+
+        let stopping = Instant::now();
+        assert!(mgr.stop());
+        assert!(stopping.elapsed() < Duration::from_secs(1));
+        // Open streams are told: the server closes them.
+        let mut rest = Vec::new();
+        assert!(third.unwrap().read_to_end(&mut rest).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_request_sent_byte_by_byte_is_cut_off_at_the_deadline() {
+        let dir = temp_dir("slow_request");
+        let mgr = LanServerManager::default();
+        let limits = ServerLimits {
+            request_timeout: Duration::from_millis(300),
+            ..ServerLimits::default()
+        };
+        let port = start_limited(&mgr, &dir, "654321", limits);
+
+        let headers = "POST /api/auth HTTP/1.1\r\n";
+        let body = "POST /api/auth HTTP/1.1\r\nContent-Length: 9000\r\n\r\n";
+        for prefix in [headers, body] {
+            let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            sock.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+            sock.write_all(prefix.as_bytes()).unwrap();
+            let started = Instant::now();
+            let mut buf = [0u8; 16];
+            // Each byte arrives well before any per-read timeout would expire.
+            let closed = loop {
+                if started.elapsed() > Duration::from_secs(3) {
+                    break false;
+                }
+                let sent = sock.write_all(b"x");
+                match sock.read(&mut buf) {
+                    Ok(0) => break true,
+                    Ok(_) => panic!("unexpected response"),
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => break true,
+                    Err(_) if sent.is_err() => break true,
+                    Err(_) => {}
+                }
+            };
+            assert!(closed, "still waiting for the request after {:?}", started.elapsed());
+        }
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    const BIG_FILE_BYTES: usize = 50 * 1024 * 1024;
+
+    /// Fills `block` with the content expected at `offset`; no two blocks of the file are alike.
+    fn fill_pattern(block: &mut [u8], offset: usize) {
+        for (i, chunk) in block.chunks_mut(8).enumerate() {
+            let word = ((offset / 8 + i) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            chunk.copy_from_slice(&word.to_le_bytes()[..chunk.len()]);
+        }
+    }
+
+    fn write_big_file(path: &Path) {
+        let mut file = File::create(path).unwrap();
+        let mut block = vec![0u8; 1024 * 1024];
+        for offset in (0..BIG_FILE_BYTES).step_by(block.len()) {
+            fill_pattern(&mut block, offset);
+            file.write_all(&block).unwrap();
+        }
+    }
+
+    /// Requests the big file and returns the response head with the socket placed on the body.
+    fn request_track(port: u16, range: &str) -> (TcpStream, String) {
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(
+            sock,
+            "GET /api/stream/trk-1 HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\n{range}\r\n"
+        )
+        .unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            sock.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        (sock, String::from_utf8(head).unwrap())
+    }
+
+    /// Checks that the rest of the connection is exactly the file content in `start..end`.
+    fn assert_body_matches(sock: &mut TcpStream, start: usize, end: usize) {
+        let mut received = vec![0u8; 64 * 1024];
+        let mut expected = vec![0u8; 64 * 1024];
+        for offset in (start..end).step_by(received.len()) {
+            let size = received.len().min(end - offset);
+            sock.read_exact(&mut received[..size]).unwrap();
+            fill_pattern(&mut expected[..size], offset);
+            assert!(received[..size] == expected[..size], "mismatch near byte {offset}");
+        }
+        assert_eq!(sock.read(&mut received).unwrap(), 0, "unexpected trailing bytes");
+    }
+
+    #[test]
+    fn a_50_mb_file_is_served_identically_with_and_without_range() {
+        let dir = temp_dir("big_file");
+        write_big_file(&dir.join("big.flac"));
+        let mgr = LanServerManager::default();
+        let port = mgr.start(config(&dir, "654321")).unwrap().port.unwrap();
+
+        let (mut sock, head) = request_track(port, "");
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\n"));
+        assert_eq!(header(&head, "Content-Length"), Some("52428800"));
+        assert_eq!(header(&head, "Accept-Ranges"), Some("bytes"));
+        assert_body_matches(&mut sock, 0, BIG_FILE_BYTES);
+
+        // The server shortens long ranges, so a client asks again from where the last one ended.
+        let mut start = 0;
+        while start < BIG_FILE_BYTES {
+            let last = BIG_FILE_BYTES - 1;
+            let (mut sock, head) = request_track(port, &format!("Range: bytes={start}-{last}\r\n"));
+            assert!(head.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+            let length: usize = header(&head, "Content-Length").unwrap().parse().unwrap();
+            let end = start + length;
+            let expected = format!("bytes {start}-{}/{BIG_FILE_BYTES}", end - 1);
+            assert_eq!(header(&head, "Content-Range"), Some(expected.as_str()));
+            assert_body_matches(&mut sock, start, end);
+            start = end;
+        }
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_is_read_while_it_is_sent_and_not_before() {
+        let dir = temp_dir("lazy_read");
+        let path = dir.join("big.flac");
+        write_big_file(&path);
+        let mgr = LanServerManager::default();
+        let port = mgr.start(config(&dir, "654321")).unwrap().port.unwrap();
+
+        // Once the head is here, the server can only be a few socket buffers ahead of us. A
+        // change at the end of the file is seen only if the file was not loaded up front.
+        let (mut sock, _) = request_track(port, "");
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.seek(SeekFrom::End(-16)).unwrap();
+        file.write_all(b"CHANGED-ON-DISK!").unwrap();
+        drop(file);
+
+        let mut tail = Vec::new();
+        let mut block = vec![0u8; 64 * 1024];
+        loop {
+            let n = sock.read(&mut block).unwrap();
+            if n == 0 {
+                break;
+            }
+            tail.extend_from_slice(&block[..n]);
+            let excess = tail.len().saturating_sub(16);
+            tail.drain(..excess);
+        }
+        assert_eq!(String::from_utf8_lossy(&tail), "CHANGED-ON-DISK!");
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stopping_the_server_interrupts_a_download() {
+        let dir = temp_dir("stop_download");
+        write_big_file(&dir.join("big.flac"));
+        let mgr = LanServerManager::default();
+        let port = mgr.start(config(&dir, "654321")).unwrap().port.unwrap();
+
+        let (mut sock, _) = request_track(port, "");
+        assert!(mgr.stop());
+        let mut received = 0;
+        let mut block = vec![0u8; 64 * 1024];
+        while let Ok(n @ 1..) = sock.read(&mut block) {
+            received += n;
+        }
+        assert!(received < BIG_FILE_BYTES);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_through_one_small_block_and_reports_a_truncated_source() {
+        /// Reader recording the largest buffer it was handed.
+        struct Probe {
+            left: usize,
+            largest_read: usize,
+        }
+        impl Read for Probe {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.largest_read = self.largest_read.max(buf.len());
+                let n = buf.len().min(self.left);
+                self.left -= n;
+                Ok(n)
+            }
+        }
+
+        let running = AtomicBool::new(false);
+        let mut source = Probe {
+            left: BIG_FILE_BYTES,
+            largest_read: 0,
+        };
+        let length = BIG_FILE_BYTES as u64 - 10;
+        copy_in_blocks(&mut source, &mut std::io::sink(), length, &running).unwrap();
+        assert_eq!(source.left, 10);
+        assert_eq!(source.largest_read, STREAM_BLOCK_BYTES);
+
+        let err = copy_in_blocks(&mut source, &mut std::io::sink(), 11, &running).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn allowed_origins_are_optional_and_restrict_cors_when_set() {
+        let dir = temp_dir("cors");
+        let mgr = LanServerManager::default();
+        let json = serde_json::json!({
+            "serverName": "CORS",
+            "port": 0,
+            "bindAddress": "127.0.0.1",
+            "sharedFolders": [dir.to_string_lossy()],
+            "pin": "654321",
+            "bearerToken": TOKEN,
+        });
+        let get = |port: u16, origin: &str| {
+            http_raw(port, &format!("GET /api/info HTTP/1.1\r\nOrigin: {origin}\r\n\r\n"))
+        };
+
+        // Existing configurations keep the historical wildcard.
+        let options: LanShareServerOptions = serde_json::from_value(json.clone()).unwrap();
+        assert!(options.allowed_origins.is_empty());
+        let port = mgr.start(options).unwrap().port.unwrap();
+        let open = get(port, "http://evil.example");
+        assert_eq!(header(&open, "Access-Control-Allow-Origin"), Some("*"));
+        assert_eq!(header(&open, "Vary"), None);
+
+        let mut json = json;
+        json["allowedOrigins"] = serde_json::json!([" http://Player.local:3333/ "]);
+        let options: LanShareServerOptions = serde_json::from_value(json).unwrap();
+        let port = mgr.start(options).unwrap().port.unwrap();
+        let allowed = get(port, "http://player.local:3333");
+        assert_eq!(
+            header(&allowed, "Access-Control-Allow-Origin"),
+            Some("http://player.local:3333")
+        );
+        assert_eq!(header(&allowed, "Vary"), Some("Origin"));
+        let other = get(port, "http://evil.example");
+        assert!(other.starts_with("HTTP/1.1 200 OK"));
+        assert_eq!(header(&other, "Access-Control-Allow-Origin"), None);
+        let (_, sse) = open_sse(port);
+        assert_eq!(header(&sse, "Access-Control-Allow-Origin"), None);
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_malformed_allowed_origins() {
+        for bad in ["", "*", "null", "player.local", "http://a/b", "http://a\r\nX: y", "http://"] {
+            assert!(normalize_origins(&[bad.to_string()]).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            normalize_origins(&["tauri://localhost".to_string()]).unwrap(),
+            ["tauri://localhost"]
+        );
     }
 }

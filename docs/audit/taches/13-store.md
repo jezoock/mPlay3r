@@ -23,7 +23,8 @@ Le panneau s'ouvre tout de suite, même si un registre est lent ou en panne.
 2. Interroger les registres en parallèle, avec un délai maximal (8 s par exemple) pour chacun. Garder la priorité actuelle : si deux registres proposent le même plugin, le premier de la liste l'emporte.
 3. Montrer les résultats partiels et signaler les registres en échec, même si d'autres ont répondu.
 4. Garder une seule instance par lecteur et réutiliser le dernier catalogue, avec le bouton de rafraîchissement existant pour le recharger.
-5. Faire mesurer à `check-size` le vrai poids de `mp-store`, et corriger le commentaire.
+5. Refuser un fichier `.zip` trop gros avant de le lire : `store.ts` le charge en entier, et les limites de la tâche 04 ne portent que sur le contenu décompressé.
+6. Faire mesurer à `check-size` le vrai poids de `mp-store`, et corriger le commentaire.
 
 ## Critères d'acceptation
 

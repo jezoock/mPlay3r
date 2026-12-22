@@ -2,8 +2,10 @@
 
 Commit audité : `41b7354`. Aucun fichier de code n'a été modifié pendant l'audit.
 
+**Avancement** : vagues 0 et 1 terminées (tâches 01 à 09). Prochaine étape : vague 2.
+
 - **Partie 1** : ce qui ne va pas, avec les preuves.
-- **Partie 2** : les 16 tâches à confier à des sous-agents, avec modèle, effort et ordre de lancement.
+- **Partie 2** : les 17 tâches à confier à des sous-agents, avec modèle, effort et ordre de lancement.
 
 ## Résumé
 
@@ -49,6 +51,7 @@ Les cinq points les plus importants :
 | B18  | `enable()` n'est pas protégé contre deux appels simultanés. Mettre à jour un plugin désactivé le réactive, et l'ancienne version est retirée avant que la nouvelle soit installée.                | Lu                                          | 11     |
 | B19  | Les réglages modifiés moins de 200 ms avant la fermeture sont perdus. `state.json` n'est pas écrit de façon atomique.                                                                             | Lu                                          | 07, 10 |
 | B20  | Une balance ou un volume `NaN` devient la valeur minimale (balance tout à gauche).                                                                                                                | Lu                                          | 03     |
+| B21  | Desktop sous Linux : aucun fichier local n'est lu, car WebKitGTK ne sait pas lire le protocole `mplay3r://`. Trouvé pendant la vague 1, antérieur à l'audit.                                      | Reproduit (application réelle)              | 17     |
 
 ### Sécurité
 
@@ -127,6 +130,7 @@ Mesures sur 2 000 pistes, pendant la lecture :
 | [08 Métadonnées et playlists](taches/08-metadonnees-playlists.md) | 1     | `sonnet` | `medium` | 02                 | B8, B9, B11, B12, P4   |
 | [09 PWA hors ligne](taches/09-pwa-hors-ligne.md)                  | 1     | `sonnet` | `medium` | 02                 | B13                    |
 | [10 Composant racine](taches/10-composant-racine.md)              | 2     | `sonnet` | `high`   | 03, 07, 08         | B4, B10, B14, B15, B19 |
+| [17 Lecture locale sous Linux](taches/17-lecture-locale-linux.md) | 2     | `opus`   | `high`   | 05, 07             | B21                    |
 | [11 Persistance des plugins](taches/11-persistance-plugins.md)    | 3     | `opus`   | `high`   | 04, 10             | B2, B18                |
 | [12 Performance du rendu](taches/12-performance-rendu.md)         | 3     | `opus`   | `high`   | 10                 | P1                     |
 | [13 Store](taches/13-store.md)                                    | 4     | `sonnet` | `medium` | 11                 | B17, P3                |
@@ -138,7 +142,7 @@ Mesures sur 2 000 pistes, pendant la lecture :
 
 - **Vague 0** : 01 puis 02, l'une après l'autre. La tâche 01 reformate 32 fichiers ; la lancer plus tard créerait des conflits partout.
 - **Vague 1** : 03 à 09 en parallèle. Leurs fichiers ne se recoupent pas.
-- **Vague 2** : 10 seule.
+- **Vague 2** : 10 et 17 en parallèle. La première touche le front, la seconde uniquement Rust.
 - **Vague 3** : 11 et 12 en parallèle. Les deux touchent `mplay3r-app.tsx` à des endroits différents : fusionner 11 d'abord.
 - **Vague 4** : 13 seule.
 - **Vague 5** : 15 seule.

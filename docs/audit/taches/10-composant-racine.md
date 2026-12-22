@@ -23,13 +23,13 @@ Reproduits, sauf mention.
 
 ## À faire
 
-1. **Déplacement** : dans `disconnectedCallback`, attendre la fin de la tâche en cours et ne rien détruire si l'élément est de nouveau connecté.
+1. **Déplacement** : déjà fait pendant la vague 1, avec ses tests (`tests/browser/move.test.mjs`). Ne pas le refaire, et garder ces tests verts.
 2. **Retrait réel** : enregistrer l'état en attente, puis tout libérer, y compris MediaSession si ce lecteur en était propriétaire. Plusieurs lecteurs peuvent coexister sur une page.
 3. **Rattachement tardif** : un élément retiré puis remis plus tard doit redevenir un lecteur utilisable. Sortir l'initialisation de `componentWillLoad` pour pouvoir la rejouer.
 4. **Fermeture de la page** : enregistrer aussi sur `pagehide`.
 5. **Clavier** : ignorer un événement déjà traité (`defaultPrevented`). Vérifier que l'ordre des écouteurs le permet avec `ds-sortable`.
 6. **Import desktop** : utiliser le champ `dir` fourni par la tâche 07 pour résoudre les chemins relatifs, y compris `..` et les séparateurs Windows. Passer ensuite par `resolveAudioPaths`. Si `dir` est absent, garder le comportement actuel.
-7. **Échecs** : attraper les erreurs des sélecteurs natifs (fichiers, dossier, playlist, export) et afficher un message. Signaler les pistes introuvables.
+7. **Échecs** : attraper les erreurs des sélecteurs natifs (fichiers, dossier, playlist, export) et afficher un message. Signaler les pistes introuvables. Signaler aussi, dans le navigateur, les fichiers illisibles : depuis la tâche 08, ils sont ignorés sans message.
 
 ## Hors périmètre
 

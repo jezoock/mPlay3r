@@ -7,8 +7,10 @@ use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 use tauri::http::{header, Response, StatusCode};
 use tauri::{Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -41,6 +43,97 @@ struct DesktopAudioFile {
 struct PlaylistFilePayload {
     name: String,
     content: String,
+    /// Absolute folder of the picked file, used to resolve relative playlist entries.
+    dir: String,
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Runs jobs one at a time, in submission order, on a dedicated thread.
+struct SerialQueue(mpsc::Sender<Job>);
+
+impl SerialQueue {
+    fn new() -> Self {
+        let (sender, jobs) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            for job in jobs {
+                // One failing job must not take the queue down with it.
+                let _ = catch_unwind(AssertUnwindSafe(job));
+            }
+        });
+        Self(sender)
+    }
+
+    fn push(&self, job: impl FnOnce() + Send + 'static) {
+        let _ = self.0.send(Box::new(job));
+    }
+
+    /// Waits until every job submitted so far has finished, or until `timeout`.
+    fn flush(&self, timeout: Duration) {
+        let (done, wait) = mpsc::channel::<()>();
+        self.push(move || drop(done));
+        let _ = wait.recv_timeout(timeout);
+    }
+}
+
+/// Queues for the commands that touch the disk, so they neither block the window nor overtake each other.
+///
+/// Tauri's own async commands run concurrently: an older state save could then finish after a newer one.
+struct CommandQueues {
+    state: SerialQueue,
+    files: SerialQueue,
+    lan: SerialQueue,
+}
+
+impl CommandQueues {
+    fn new() -> Self {
+        Self {
+            state: SerialQueue::new(),
+            files: SerialQueue::new(),
+            lan: SerialQueue::new(),
+        }
+    }
+
+    fn for_command(&self, command: &str) -> Option<&SerialQueue> {
+        match command {
+            "load_persisted_state" | "save_persisted_state" => Some(&self.state),
+            "resolve_audio_paths" | "write_audio_tags" => Some(&self.files),
+            "start_lan_share_server" | "stop_lan_share_server" | "get_lan_share_status" => {
+                Some(&self.lan)
+            }
+            _ => None,
+        }
+    }
+
+    /// Lets pending writes reach the disk before the process exits.
+    fn flush_writes(&self) {
+        self.state.flush(EXIT_FLUSH_TIMEOUT);
+        self.files.flush(EXIT_FLUSH_TIMEOUT);
+    }
+}
+
+const EXIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Removes the `\\?\` prefix that Windows adds to canonical paths, wherever it occurs in `text`.
+///
+/// `?` is not allowed in Windows file names, so this sequence can only be that prefix.
+fn strip_verbatim_prefixes(text: &str) -> String {
+    text.replace(r"\\?\UNC\", r"\\").replace(r"\\?\", "")
+}
+
+/// Same as [`strip_verbatim_prefixes`] for JSON text, where every backslash is doubled.
+fn strip_verbatim_prefixes_in_json(json: &str) -> String {
+    json.replace(r"\\\\?\\UNC\\", r"\\\\").replace(r"\\\\?\\", "")
+}
+
+/// Path as handed to JavaScript. The allowlist and stream URLs keep the canonical form.
+fn path_for_js(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if raw.starts_with(r"\\?\") {
+        strip_verbatim_prefixes(&raw)
+    } else {
+        raw.into_owned()
+    }
 }
 
 fn build_stream_url(canonical: &Path) -> String {
@@ -77,7 +170,7 @@ fn authorize_audio_path(path: &Path, allowlist: &AllowedPaths) -> Option<Desktop
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let url = build_stream_url(&canonical);
-    let path_str = canonical.to_string_lossy().to_string();
+    let path_str = path_for_js(&canonical);
 
     if let Ok(mut guard) = allowlist.0.lock() {
         guard.insert(canonical);
@@ -99,7 +192,7 @@ fn get_app_info(storage: State<'_, AppStorageState>) -> DesktopAppInfo {
     DesktopAppInfo {
         is_desktop: true,
         is_portable: storage.is_portable,
-        data_dir: storage.data_dir.to_string_lossy().to_string(),
+        data_dir: path_for_js(&storage.data_dir),
         version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
@@ -156,6 +249,56 @@ fn resolve_audio_paths(paths: Vec<String>, allowlist: State<'_, AllowedPaths>) -
         .collect()
 }
 
+/// Windows-1252 characters for bytes `0x80..=0x9F`; every other byte equals its Unicode code point.
+/// The five unassigned bytes map to the matching control character, as browsers do.
+const WINDOWS_1252_HIGH: [char; 32] = [
+    '\u{20AC}', '\u{81}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{8D}', '\u{017D}', '\u{8F}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{9D}', '\u{017E}', '\u{0178}',
+];
+
+/// Decodes playlist bytes: byte order mark first, then UTF-8, then Windows-1252 (the historical M3U encoding).
+fn decode_playlist(bytes: &[u8]) -> String {
+    let utf16 = |body: &[u8], to_unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = body.as_chunks::<2>().0.iter().map(|pair| to_unit(*pair)).collect();
+        String::from_utf16_lossy(&units)
+    };
+    if let Some(body) = bytes.strip_prefix(b"\xFF\xFE") {
+        return utf16(body, u16::from_le_bytes);
+    }
+    if let Some(body) = bytes.strip_prefix(b"\xFE\xFF") {
+        return utf16(body, u16::from_be_bytes);
+    }
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    match std::str::from_utf8(body) {
+        Ok(text) => text.to_string(),
+        Err(_) => body
+            .iter()
+            .map(|&byte| match byte {
+                0x80..=0x9F => WINDOWS_1252_HIGH[usize::from(byte - 0x80)],
+                _ => char::from(byte),
+            })
+            .collect(),
+    }
+}
+
+fn read_playlist_file(path: &Path) -> Result<PlaylistFilePayload, String> {
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    // Playlists exported by earlier versions on Windows contain `\\?\` paths.
+    let content = strip_verbatim_prefixes(&decode_playlist(&bytes));
+    let dir = std::path::absolute(path)
+        .ok()
+        .and_then(|p| p.parent().map(path_for_js))
+        .unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "playlist.m3u8".to_string());
+
+    Ok(PlaylistFilePayload { name, content, dir })
+}
+
 #[tauri::command]
 async fn pick_playlist_file(app: tauri::AppHandle) -> Result<Option<PlaylistFilePayload>, String> {
     let Some(path) = app
@@ -168,13 +311,7 @@ async fn pick_playlist_file(app: tauri::AppHandle) -> Result<Option<PlaylistFile
         return Ok(None);
     };
 
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "playlist.m3u8".to_string());
-
-    Ok(Some(PlaylistFilePayload { name, content }))
+    read_playlist_file(&path).map(Some)
 }
 
 #[tauri::command]
@@ -200,7 +337,9 @@ async fn save_playlist_file(
 
 #[tauri::command]
 fn load_persisted_state(storage: State<'_, AppStorageState>) -> Option<String> {
-    portable::read_state_file(&storage.data_dir)
+    // States saved by earlier versions on Windows contain `\\?\` paths, and the frontend looks tracks
+    // up by the exact path that `resolve_audio_paths` returns.
+    portable::read_state_file(&storage.data_dir).map(|json| strip_verbatim_prefixes_in_json(&json))
 }
 
 #[tauri::command]
@@ -238,7 +377,9 @@ fn write_audio_tags_authorized(
     if !is_path_authorized(&canonical, allowlist) {
         return Err("Access denied: file is not in the authorized audio allowlist.".to_string());
     }
-    tags::write_mp3_id3v2_tags(&canonical, patch)
+    let mut result = tags::write_mp3_id3v2_tags(&canonical, patch)?;
+    result.path = path_for_js(&canonical);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -295,6 +436,59 @@ fn window_resize_to_content(window: tauri::Window, width: f64, height: f64) -> R
         .map_err(|e| e.to_string())
 }
 
+fn empty_response(status: StatusCode) -> Response<Vec<u8>> {
+    Response::builder().status(status).body(Vec::new()).unwrap()
+}
+
+/// Reads the requested slice of an authorized audio file.
+///
+/// Tauri needs the whole body in memory, so no answer exceeds `MAX_EXPLICIT_RANGE_BYTES`. Without a `Range`
+/// header, a larger file gets a `206` with its first bytes: `Content-Range` tells the client how to continue.
+fn stream_audio_file(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
+    let Ok(meta) = fs::metadata(path) else {
+        return empty_response(StatusCode::NOT_FOUND);
+    };
+    let total_len = meta.len();
+    let bounds = match range {
+        Some(value) => match streaming::parse_byte_range(value, total_len) {
+            Some(bounds) => Some(bounds),
+            None => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
+                    .body(Vec::new())
+                    .unwrap();
+            }
+        },
+        None if total_len > streaming::MAX_EXPLICIT_RANGE_BYTES => {
+            Some((0, streaming::MAX_EXPLICIT_RANGE_BYTES - 1))
+        }
+        None => None,
+    };
+
+    let body = match bounds {
+        Some((start, end)) => streaming::read_file_chunk(path, start, end),
+        None if total_len == 0 => Ok(Vec::new()),
+        None => streaming::read_file_chunk(path, 0, total_len - 1),
+    };
+    let Ok(body) = body else {
+        return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, streaming::mime_for_audio(path))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, body.len().to_string())
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "content-range");
+    if let Some((start, end)) = bounds {
+        response = response
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total_len}"));
+    }
+    response.body(body).unwrap()
+}
+
 fn handle_stream_request(
     app: &tauri::AppHandle,
     request: tauri::http::Request<Vec<u8>>,
@@ -302,88 +496,51 @@ fn handle_stream_request(
     let raw_encoded = request.uri().path().trim_start_matches('/');
     let decoded = match percent_decode_str(raw_encoded).decode_utf8() {
         Ok(path) => PathBuf::from(path.as_ref()),
-        Err(_) => {
-            return Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .body(Vec::new())
-                .unwrap();
-        }
+        Err(_) => return empty_response(StatusCode::BAD_REQUEST),
     };
 
     // Only stream canonical paths previously authorized via user dialogs or restored playlists.
     if !is_path_authorized(&decoded, &app.state::<AllowedPaths>()) {
-        return Response::builder()
-            .status(StatusCode::FORBIDDEN)
-            .body(Vec::new())
-            .unwrap();
+        return empty_response(StatusCode::FORBIDDEN);
     }
 
-    let Ok(meta) = fs::metadata(&decoded) else {
-        return Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Vec::new())
-            .unwrap();
-    };
-    let total_len = meta.len();
-    let mime = streaming::mime_for_audio(&decoded);
-
-    if let Some(range_val) = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()) {
-        if let Some((start, end)) = streaming::parse_byte_range(range_val, total_len) {
-            if let Ok(chunk) = streaming::read_file_chunk(&decoded, start, end) {
-                return Response::builder()
-                    .status(StatusCode::PARTIAL_CONTENT)
-                    .header(header::CONTENT_TYPE, mime)
-                    .header(header::ACCEPT_RANGES, "bytes")
-                    .header(header::CONTENT_LENGTH, chunk.len().to_string())
-                    .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total_len}"))
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                    .body(chunk)
-                    .unwrap();
-            }
-        }
-        return Response::builder()
-            .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
-            .body(Vec::new())
-            .unwrap();
-    }
-
-    if total_len == 0 {
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, "0")
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .body(Vec::new())
-            .unwrap();
-    }
-
-    let end = total_len - 1;
-    match streaming::read_file_chunk(&decoded, 0, end) {
-        Ok(data) => Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, data.len().to_string())
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .body(data)
-            .unwrap(),
-        Err(_) => Response::builder()
-            .status(StatusCode::INTERNAL_SERVER_ERROR)
-            .body(Vec::new())
-            .unwrap(),
-    }
+    let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+    stream_audio_file(&decoded, range)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let queues = Arc::new(CommandQueues::new());
+    let exit_queues = Arc::clone(&queues);
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        get_app_info,
+        pick_audio_files,
+        pick_audio_folder,
+        resolve_audio_paths,
+        pick_playlist_file,
+        save_playlist_file,
+        load_persisted_state,
+        save_persisted_state,
+        start_lan_share_server,
+        stop_lan_share_server,
+        get_lan_share_status,
+        write_audio_tags,
+        window_start_dragging,
+        window_minimize,
+        window_close,
+        window_toggle_always_on_top,
+        window_resize_to_content
+    ];
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AllowedPaths(Mutex::new(HashSet::new())))
         .manage(lan_server::LanServerManager::default())
-        .register_uri_scheme_protocol("mplay3r", |ctx, request| {
-            handle_stream_request(ctx.app_handle(), request)
+        .register_asynchronous_uri_scheme_protocol("mplay3r", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(handle_stream_request(&app, request));
+            });
         })
         .setup(|app| {
             let exe_dir = std::env::current_exe()
@@ -398,27 +555,23 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            get_app_info,
-            pick_audio_files,
-            pick_audio_folder,
-            resolve_audio_paths,
-            pick_playlist_file,
-            save_playlist_file,
-            load_persisted_state,
-            save_persisted_state,
-            start_lan_share_server,
-            stop_lan_share_server,
-            get_lan_share_status,
-            write_audio_tags,
-            window_start_dragging,
-            window_minimize,
-            window_close,
-            window_toggle_always_on_top,
-            window_resize_to_content
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running mPlay3r desktop application");
+        // Runs on the main thread in the order JavaScript issued the calls, which the queues preserve.
+        .invoke_handler(move |invoke| match queues.for_command(invoke.message.command()) {
+            Some(queue) => {
+                queue.push(move || {
+                    commands(invoke);
+                });
+                true
+            }
+            None => commands(invoke),
+        })
+        .build(tauri::generate_context!())
+        .expect("error while running mPlay3r desktop application")
+        .run(move |_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                exit_queues.flush_writes();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -462,7 +615,7 @@ mod tests {
         let authorized = authorize_audio_path(&audio, &allowlist).expect("expected authorized audio");
         let canonical = fs::canonicalize(&audio).unwrap();
         assert_eq!(authorized.name, "demo.flac");
-        assert_eq!(authorized.path, canonical.to_string_lossy());
+        assert_eq!(authorized.path, path_for_js(&canonical));
         assert!(authorized.url.contains("mplay3r"));
         assert!(is_path_authorized(&canonical, &allowlist));
 
@@ -503,5 +656,130 @@ mod tests {
         assert_eq!(decoded.album.as_deref(), Some("Discovery"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn read_playlist_bytes(name: &str, bytes: &[u8]) -> Result<String, String> {
+        let dir = temp_dir(name);
+        let file = dir.join("list.m3u");
+        fs::write(&file, bytes).unwrap();
+        let payload = read_playlist_file(&file);
+        let _ = fs::remove_dir_all(&dir);
+        payload.map(|p| p.content)
+    }
+
+    #[test]
+    fn reads_utf8_playlists_with_and_without_bom() {
+        let text = "#EXTM3U\nBeyonc\u{e9} \u{2013} D\u{e9}j\u{e0} Vu.mp3\n";
+        assert_eq!(read_playlist_bytes("utf8", text.as_bytes()).as_deref(), Ok(text));
+
+        let with_bom = [b"\xEF\xBB\xBF", text.as_bytes()].concat();
+        assert_eq!(read_playlist_bytes("utf8_bom", &with_bom).as_deref(), Ok(text));
+    }
+
+    #[test]
+    fn reads_windows_1252_playlists_with_accents() {
+        // "é", "à", "œ", "€" and the curly apostrophe; 0x81 is unassigned and must not fail.
+        let bytes = b"D\xE9j\xE0 Vu.mp3\nC\x9Cur \x80 l\x92\xE9t\xE9.mp3\n\x81\n";
+        assert_eq!(
+            read_playlist_bytes("cp1252", bytes).as_deref(),
+            Ok("D\u{e9}j\u{e0} Vu.mp3\nC\u{153}ur \u{20ac} l\u{2019}\u{e9}t\u{e9}.mp3\n\u{81}\n")
+        );
+    }
+
+    #[test]
+    fn reads_utf16_playlists() {
+        let text = "D\u{e9}j\u{e0} Vu.mp3\n";
+        let le: Vec<u8> = "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(u16::to_be_bytes).collect();
+        assert_eq!(read_playlist_bytes("utf16le", &le).as_deref(), Ok(text));
+        assert_eq!(read_playlist_bytes("utf16be", &be).as_deref(), Ok(text));
+    }
+
+    #[test]
+    fn playlist_payload_exposes_the_absolute_folder_of_the_file() {
+        let dir = temp_dir("playlist_dir");
+        let file = dir.join("list.m3u8");
+        fs::write(&file, "song.mp3\n").unwrap();
+
+        let payload = read_playlist_file(&file).unwrap();
+        assert_eq!(payload.name, "list.m3u8");
+        assert_eq!(payload.dir, dir.to_string_lossy());
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["dir"], dir.to_string_lossy().as_ref());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(path_for_js(Path::new(r"\\?\C:\Music\a.mp3")), r"C:\Music\a.mp3");
+        assert_eq!(path_for_js(Path::new(r"\\?\UNC\nas\music\a.mp3")), r"\\nas\music\a.mp3");
+        assert_eq!(path_for_js(Path::new(r"\\nas\music\a.mp3")), r"\\nas\music\a.mp3");
+        assert_eq!(path_for_js(Path::new("/music/a.mp3")), "/music/a.mp3");
+
+        // Data written by earlier versions: paths must match what `resolve_audio_paths` now returns.
+        assert_eq!(
+            strip_verbatim_prefixes("File1=\\\\?\\C:\\a.mp3\n\\\\?\\UNC\\nas\\b.mp3\n"),
+            "File1=C:\\a.mp3\n\\\\nas\\b.mp3\n"
+        );
+        let saved = serde_json::json!({ "a": r"\\?\C:\Music\a.mp3", "b": r"\\?\UNC\nas\b.mp3", "c": r"\\nas\?" });
+        let migrated: serde_json::Value =
+            serde_json::from_str(&strip_verbatim_prefixes_in_json(&saved.to_string())).unwrap();
+        assert_eq!(migrated["a"], r"C:\Music\a.mp3");
+        assert_eq!(migrated["b"], r"\\nas\b.mp3");
+        assert_eq!(migrated["c"], r"\\nas\?");
+    }
+
+    #[test]
+    fn stream_response_size_is_bounded_with_and_without_range() {
+        let dir = temp_dir("stream");
+        let small = dir.join("small.mp3");
+        let large = dir.join("large.wav");
+        let max = streaming::MAX_EXPLICIT_RANGE_BYTES;
+        fs::write(&small, b"0123456789").unwrap();
+        fs::File::create(&large).unwrap().set_len(max * 3).unwrap();
+        let header = |r: &Response<Vec<u8>>, name| r.headers().get(name).map(|v| v.to_str().unwrap().to_string());
+
+        let whole = stream_audio_file(&small, None);
+        assert_eq!(whole.status(), StatusCode::OK);
+        assert_eq!(whole.body(), b"0123456789");
+        assert_eq!(header(&whole, header::CONTENT_RANGE), None);
+
+        let first = stream_audio_file(&large, None);
+        assert_eq!(first.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(first.body().len() as u64, max);
+        assert_eq!(header(&first, header::CONTENT_LENGTH), Some(max.to_string()));
+        assert_eq!(
+            header(&first, header::CONTENT_RANGE),
+            Some(format!("bytes 0-{}/{}", max - 1, max * 3))
+        );
+
+        let slice = stream_audio_file(&small, Some("bytes=2-4"));
+        assert_eq!(slice.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(slice.body(), b"234");
+        assert_eq!(header(&slice, header::CONTENT_RANGE).as_deref(), Some("bytes 2-4/10"));
+
+        let beyond = stream_audio_file(&small, Some("bytes=10-"));
+        assert_eq!(beyond.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(stream_audio_file(&dir.join("gone.mp3"), None).status(), StatusCode::NOT_FOUND);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serial_queue_keeps_submission_order_and_survives_a_panic() {
+        let queue = SerialQueue::new();
+        let written = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..5u64 {
+            let written = Arc::clone(&written);
+            queue.push(move || {
+                // The oldest job is the slowest: run concurrently, it would finish last.
+                std::thread::sleep(Duration::from_millis(20 - i * 4));
+                written.lock().unwrap().push(i);
+                assert_ne!(i, 2, "expected panic: the queue must go on");
+            });
+        }
+        queue.flush(Duration::from_secs(10));
+        assert_eq!(*written.lock().unwrap(), vec![0, 1, 2, 3, 4]);
     }
 }

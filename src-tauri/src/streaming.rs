@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -87,7 +88,19 @@ pub fn read_file_chunk(path: &Path, start: u64, end: u64) -> Result<Vec<u8>, std
 }
 
 /// Recursively discovers supported audio files in deterministic sorted order.
+///
+/// Symbolic links are followed, but each real folder is visited only once, so link loops terminate.
 pub fn scan_folder_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    scan_unvisited_folder(dir, &mut HashSet::new(), out);
+}
+
+fn scan_unvisited_folder(dir: &Path, visited: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    let Ok(canonical) = fs::canonicalize(dir) else {
+        return;
+    };
+    if !visited.insert(canonical) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -97,7 +110,7 @@ pub fn scan_folder_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     children.sort();
     for path in children {
         if path.is_dir() {
-            scan_folder_recursive(&path, out);
+            scan_unvisited_folder(&path, visited, out);
         } else if is_supported_audio(&path) {
             out.push(path);
         }
@@ -186,5 +199,71 @@ mod tests {
         assert_eq!(names, vec!["02-beta.mp3", "01-alpha.FLAC"]);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    fn file_names(paths: &[PathBuf]) -> Vec<String> {
+        paths
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_visits_a_symlink_loop_only_once() {
+        let root = temp_dir("one_loop");
+        fs::write(root.join("song.mp3"), b"").unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+
+        let mut found = Vec::new();
+        scan_folder_recursive(&root, &mut found);
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(file_names(&found), vec!["song.mp3"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_terminates_with_two_symlink_loops() {
+        let root = temp_dir("two_loops");
+        fs::write(root.join("song.mp3"), b"").unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop-a")).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop-b")).unwrap();
+
+        // Two loops grow exponentially when followed blindly, so the scan runs on its own thread.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let scan_root = root.clone();
+        std::thread::spawn(move || {
+            let mut found = Vec::new();
+            scan_folder_recursive(&scan_root, &mut found);
+            let _ = tx.send(found);
+        });
+        let found = rx.recv_timeout(std::time::Duration::from_secs(8));
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(file_names(&found.expect("scan did not terminate")), vec!["song.mp3"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_follows_a_symlink_to_another_folder_in_sorted_order() {
+        let root = temp_dir("link_root");
+        let other = temp_dir("link_target");
+        fs::write(other.join("linked.flac"), b"").unwrap();
+        fs::write(root.join("a.mp3"), b"").unwrap();
+        fs::write(root.join("z.mp3"), b"").unwrap();
+        std::os::unix::fs::symlink(&other, root.join("m-link")).unwrap();
+
+        let mut found = Vec::new();
+        scan_folder_recursive(&root, &mut found);
+
+        assert_eq!(
+            found,
+            vec![root.join("a.mp3"), root.join("m-link").join("linked.flac"), root.join("z.mp3")]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
     }
 }

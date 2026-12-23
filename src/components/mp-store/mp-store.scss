@@ -250,7 +250,8 @@
     flex-shrink: 0;
     font-size: 0.75rem;
     line-height: 1.5;
-    color: var(--ds-color-status-error);
+    // The plain red is too dark to read on the dark palettes.
+    color: color-mix(in sRGB, var(--ds-color-status-error) 60%, var(--mp-text));
   }
 
   &__empty {

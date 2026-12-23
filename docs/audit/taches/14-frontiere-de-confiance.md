@@ -21,6 +21,8 @@ Issus de la lecture du code.
 - **S4.** Les permissions ne s'affichent que dans les détails dépliables, et l'installation active le plugin aussitôt.
 - `getState()` donne à tout plugin les chemins des fichiers, sans permission. Sous Linux, il donne aussi le jeton du serveur local (`src` des pistes, tâche 17), qui permet de lire tout fichier déjà autorisé pendant ce lancement.
 - La permission `local-server` et le champ `runtime` du manifeste sont validés mais jamais appliqués.
+- **Trouvé pendant la vague 4.** La fiche d'un plugin ne dit pas de quel registre il vient. Si le registre prioritaire est lent ou en échec, le Store propose la version d'un autre registre pour le même identifiant, y compris comme mise à jour d'un plugin installé.
+- **Trouvé pendant la vague 4.** Le téléchargement du code d'un plugin n'a pas de délai maximal : si le serveur se tait, le bouton reste sur « Verifying… ».
 - `dialog:default` et des entrées `core:window:*` sont peut-être inutiles, l'application passant par ses propres commandes Rust.
 
 ## À faire
@@ -37,6 +39,11 @@ Issus de la lecture du code.
 4. **`getState()`** : retirer `filePath` pour les plugins qui n'ont pas la permission adaptée.
 5. **`runtime` et `local-server`** : les appliquer, ou les retirer de la documentation sans casser les manifestes existants.
 6. **Capacités Tauri** : retirer celles qui sont inutiles, après avoir vérifié que `data-tauri-drag-region` fonctionne sans elles.
+
+7. **Origine** : montrer le registre d'où vient un plugin, et ne pas proposer comme mise à jour une version d'un autre registre que celui d'origine sans le dire.
+8. **Téléchargement** : lui donner un délai maximal, plus long que celui des catalogues.
+
+**Budget de poids** : le graphe d'intégration est à environ 0,1 Ko de sa limite de 75 Ko. L'écran de consentement n'y tiendra pas sans gagner de la place ailleurs, ou sans décision de l'utilisateur.
 
 ## Critères d'acceptation
 

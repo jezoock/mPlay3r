@@ -2,7 +2,7 @@
 
 Commit audité : `41b7354`. Aucun fichier de code n'a été modifié pendant l'audit.
 
-**Avancement** : vagues 0 à 3 terminées (tâches 01 à 12, et 17). Prochaine étape : vague 4.
+**Avancement** : vagues 0 à 4 terminées (tâches 01 à 13, et 17). Prochaine étape : vague 5.
 
 - **Partie 1** : ce qui ne va pas, avec les preuves.
 - **Partie 2** : les 17 tâches à confier à des sous-agents, avec modèle, effort et ordre de lancement.

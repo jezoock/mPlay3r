@@ -235,6 +235,24 @@
     word-break: break-all;
   }
 
+  // Messages of registries and plugins have no size limit: they scroll.
+  &__notice,
+  &__card-error,
+  &__empty {
+    max-height: 4.5em;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+
+  &__notice,
+  &__card-error {
+    margin: 0;
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--ds-color-status-error);
+  }
+
   &__empty {
     margin: 0.75rem 0;
     text-align: center;

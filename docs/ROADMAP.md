@@ -118,7 +118,7 @@ flowchart TD
 - **Branche** : `feat/pr-07-plugin-sdk-and-host`
 - **Contenu** :
   - Contrats TypeScript pour les 6 catégories de plugins : `source` (radios/podcasts/plateformes), `broadcast` (diffusion/partage), `visualizer`, `scraper`, `dsp`, `theme`.
-  - `PluginHost` : cycle de vie (`install`, `enable`, `disable`, `uninstall`), permissions déclaratives (`audio-analyser`, `audio-context`, `network`, `local-server`, `ui-slot`, `theme`), isolation des erreurs, stockage portable/installé/IndexedDB.
+  - `PluginHost` : cycle de vie (`install`, `enable`, `disable`, `uninstall`), permissions déclaratives (`audio-analyser`, `audio-context`, `network`, `local-server`, `ui-slot`, `theme`), isolation des erreurs, code installé gardé dans IndexedDB sur toutes les plateformes.
   - Slots UI dédiés dans `<mplay3r-app>` (onglet/panneau plugin, zone visualiseur, zone info piste) toujours pilotables via `ds-trigger`.
 - **Tests inclus** :
   - Tests unitaires du `PluginHost` (cycle de vie, refus d'accès hors permissions déclarées, isolation des exceptions d'un plugin, persistance de l'état activé/désactivé).

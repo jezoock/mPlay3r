@@ -16,6 +16,7 @@ Le panneau s'ouvre tout de suite, même si un registre est lent ou en panne.
 - **P3, lu.** `refreshCatalog()` (`store.ts:112`) interroge les registres l'un après l'autre et sans délai maximal.
 - **Lu.** Chaque ouverture crée un `PluginStore` et recharge tout.
 - **Lu.** `mp-store` annonce « 0 KB on initial player load ». C'est vrai pour la version à chargement différé. Dans `dist/components`, `mplay3r-app.js` importe directement le morceau qui contient `mp-store`, et `check-size` ne mesure pour `mp-store.js` qu'un fichier relais de 0,10 Ko.
+- **Trouvé pendant la vague 3.** Le Store ne montre pas pourquoi un plugin est en erreur (`lastError`). L'import d'un fichier dont l'activation échoue affiche seulement « Imported … », alors qu'une installation depuis le catalogue donne la raison.
 
 ## À faire
 
@@ -25,6 +26,7 @@ Le panneau s'ouvre tout de suite, même si un registre est lent ou en panne.
 4. Garder une seule instance par lecteur et réutiliser le dernier catalogue, avec le bouton de rafraîchissement existant pour le recharger.
 5. Refuser un fichier `.zip` trop gros avant de le lire : `store.ts` le charge en entier, et les limites de la tâche 04 ne portent que sur le contenu décompressé.
 6. Faire mesurer à `check-size` le vrai poids de `mp-store`, et corriger le commentaire.
+7. Afficher la raison d'une erreur dans la fiche du plugin et dans le message d'import.
 
 ## Critères d'acceptation
 

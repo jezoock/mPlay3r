@@ -25,6 +25,10 @@ Dans le composant, réunir aussi la séquence « changer de piste, lire, mettre 
 
 Ce découpage est une proposition : les tâches précédentes auront changé le fichier. L'adapter et expliquer les écarts.
 
+## Trouvé pendant la vague 3
+
+La tâche 12 a sorti la position de lecture du rendu de la racine. Tout autre rendu de la racine (volume, changement de piste) parcourt encore toutes les lignes de la playlist, soit environ 20 à 40 ms de script avec 2 000 pistes : le moteur Stencil 4.45.7 visite tous les descendants (`markSlotContentForRelocation`). Garder ce point en tête en découpant le rendu.
+
 ## Contraintes
 
 - **Aucun changement de comportement.** Un bug trouvé en route est signalé, pas corrigé ici.

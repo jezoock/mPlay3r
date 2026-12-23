@@ -1,4 +1,6 @@
 mod lan_server;
+#[cfg(target_os = "linux")]
+mod local_media;
 mod portable;
 mod streaming;
 mod tags;
@@ -17,6 +19,10 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 
 /// Security allowlist of canonical audio paths explicitly selected by the user.
 struct AllowedPaths(Mutex<HashSet<PathBuf>>);
+
+/// Plays local files on Linux. Empty when the server could not start.
+#[cfg(target_os = "linux")]
+static LOCAL_MEDIA: std::sync::OnceLock<local_media::LocalMediaServer> = std::sync::OnceLock::new();
 
 struct AppStorageState {
     is_portable: bool,
@@ -137,8 +143,12 @@ fn path_for_js(path: &Path) -> String {
 }
 
 fn build_stream_url(canonical: &Path) -> String {
+    #[cfg(target_os = "linux")]
+    if let Some(server) = LOCAL_MEDIA.get() {
+        return server.url_for(canonical);
+    }
     let encoded = utf8_percent_encode(&canonical.to_string_lossy(), NON_ALPHANUMERIC).to_string();
-    // On Windows WebView2 custom protocols use `http://<scheme>.localhost/`; macOS/Linux use `<scheme>://localhost/`.
+    // On Windows WebView2 custom protocols use `http://<scheme>.localhost/`; others use `<scheme>://localhost/`.
     #[cfg(target_os = "windows")]
     {
         format!("http://mplay3r.localhost/{encoded}")
@@ -344,6 +354,12 @@ fn load_persisted_state(storage: State<'_, AppStorageState>) -> Option<String> {
 
 #[tauri::command]
 fn save_persisted_state(storage: State<'_, AppStorageState>, json: String) -> bool {
+    // Saved tracks carry their address. It is never reused, but the token in it must not reach the disk.
+    #[cfg(target_os = "linux")]
+    let json = match LOCAL_MEDIA.get() {
+        Some(server) => server.redact(&json),
+        None => json,
+    };
     portable::write_state_file(&storage.data_dir, &json).is_ok()
 }
 
@@ -508,6 +524,28 @@ fn handle_stream_request(
     stream_audio_file(&decoded, range)
 }
 
+/// Origin of the application page: the development server under `tauri dev`, never in a published build.
+#[cfg(target_os = "linux")]
+fn page_origin(app: &tauri::App) -> String {
+    match &app.config().build.dev_url {
+        Some(url) if tauri::is_dev() => url.origin().ascii_serialization(),
+        _ => "tauri://localhost".to_string(),
+    }
+}
+
+/// Without this server the application still opens, but local files do not play.
+#[cfg(target_os = "linux")]
+fn start_local_media_server(app: &tauri::App) {
+    let handle = app.handle().clone();
+    let is_allowed = move |path: &Path| is_path_authorized(path, &handle.state::<AllowedPaths>());
+    match local_media::LocalMediaServer::start(page_origin(app), is_allowed) {
+        Ok(server) => {
+            let _ = LOCAL_MEDIA.set(server);
+        }
+        Err(error) => eprintln!("mPlay3r: local files cannot be played: {error}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let queues = Arc::new(CommandQueues::new());
@@ -543,6 +581,8 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            start_local_media_server(app);
             let exe_dir = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(Path::to_path_buf));
@@ -625,6 +665,12 @@ mod tests {
         assert!(!is_path_authorized(Path::new("/etc/passwd"), &allowlist));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stream_urls_use_the_custom_protocol_without_a_local_media_server() {
+        let prefix = if cfg!(windows) { "http://mplay3r.localhost/" } else { "mplay3r://localhost/" };
+        assert_eq!(build_stream_url(Path::new("/music/a b.mp3")), format!("{prefix}%2Fmusic%2Fa%20b%2Emp3"));
     }
 
     #[test]

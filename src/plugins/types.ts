@@ -194,6 +194,10 @@ export interface PluginContext {
   readonly playlist: PluginPlaylistApi;
   readonly storage: PluginStorage;
 
+  /**
+   * State of the player. Here and in the events, the tracks of a plugin without `track-metadata` do not tell where the local
+   * files are: no `filePath`, and an empty `src`.
+   */
   getState(): PlayerSnapshot;
   on<K extends keyof PluginEventMap>(event: K, listener: (payload: PluginEventMap[K]) => void): PluginDisposer;
   updateTrackMetadata(trackId: string, patch: TrackMetadataPatch): Promise<boolean>;

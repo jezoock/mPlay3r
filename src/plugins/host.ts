@@ -1,4 +1,5 @@
 import { safeFetcher } from '../core/internal';
+import { withoutLocalPaths } from './local-paths';
 import { createDefaultPluginStorage, createScopedPluginStorage, loadPluginRegistry, updatePluginRegistry } from './storage';
 import type { PersistedPluginEntry, PluginOrigin, PluginStorageBackend } from './storage';
 import { PluginPermissionError, PluginValidationError } from './types';
@@ -609,6 +610,8 @@ export class PluginHost {
       }
     };
 
+    const visible = permSet.has('track-metadata') ? <T extends object>(payload: T) => payload : withoutLocalPaths;
+
     const track = (disposer: PluginDisposer): PluginDisposer => {
       let called = false;
       const wrapped: PluginDisposer = () => {
@@ -688,7 +691,7 @@ export class PluginHost {
       playback,
       playlist,
       storage,
-      getState: () => this.adapter.getState(),
+      getState: () => visible(this.adapter.getState()),
       on: <K extends keyof PluginEventMap>(event: K, listener: (payload: PluginEventMap[K]) => void): PluginDisposer => {
         if (activation.closed) {
           return nothing;
@@ -697,7 +700,7 @@ export class PluginHost {
         const token: PluginDisposer = () => {
           bucket.delete(token);
         };
-        bucket.set(token, { pluginId, listener });
+        bucket.set(token, { pluginId, listener: payload => listener(visible(payload)) });
         return track(token);
       },
       updateTrackMetadata: async (trackId: string, patch: TrackMetadataPatch) => {

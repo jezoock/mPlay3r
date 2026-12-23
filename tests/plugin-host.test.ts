@@ -21,6 +21,7 @@ import type {
   PluginBundle,
   PluginBundleBackend,
   PluginContext,
+  PluginEventMap,
   PluginHostAdapter,
   PluginManifest,
   RadioProvider,
@@ -757,5 +758,112 @@ describe('PR #7 Plugin SDK & Sandboxed PluginHost', () => {
       assert.ok(appSource.includes('mp-slot --panel'), 'Missing panel UI slot in mplay3r-app');
       assert.ok(appSource.includes('mp-slot --theme-root'), 'Missing theme-root UI slot in mplay3r-app');
     });
+  });
+});
+
+describe('Local paths, given only to plugins with track-metadata', () => {
+  const HIDDEN = ['/home/ada/Music/a.mp3', 'blob:https://player.example/1', '127.0.0.1', 'mplay3r', 'C:'];
+  const localTracks = (): Track[] => [
+    {
+      id: 'native',
+      src: 'http://127.0.0.1:4242/0123456789abcdef'.padEnd(86, '0'),
+      title: 'Native',
+      filePath: HIDDEN[0],
+      fileName: 'a.mp3',
+    },
+    { id: 'blob', src: HIDDEN[1], title: 'Blob', isObjectUrl: true },
+    { id: 'mac', src: 'mplay3r://localhost/token', title: 'Mac' },
+    { id: 'windows', src: 'http://mplay3r.localhost/token', title: 'Windows' },
+    { id: 'raw', src: 'C:\\Music\\b.mp3', title: 'Raw' },
+  ];
+  const remoteTracks = (): Track[] => [
+    { id: 'radio', src: 'https://radio.example/live', title: 'Radio' },
+    { id: 'nas', src: 'http://127.0.0.1:4533/rest/stream?id=1', title: 'NAS' },
+    { id: 'page', src: '/audio/demo.mp3', title: 'Page' },
+  ];
+
+  /** Two plugins, with and without the permission, which keep all they receive. */
+  async function setUp(tracks: Track[]) {
+    const state = createSnapshot();
+    Object.assign(state, { tracks, currentTrack: tracks[0], currentIndex: 0 });
+    const host = new PluginHost(createMockAdapter({ getState: () => state }).adapter, createMemoryPluginStorage());
+    const contexts: PluginContext[] = [];
+    const received: Array<Array<PluginEventMap[keyof PluginEventMap]>> = [[], []];
+    for (const [index, permissions] of [[], ['track-metadata' as const]].entries()) {
+      await host.install({
+        manifest: makeManifest({ id: `reader-${index}`, permissions }),
+        activate(ctx) {
+          contexts.push(ctx);
+          for (const event of ['stateChange', 'trackChange', 'playlistChange', 'timeUpdate'] as const) {
+            ctx.on(event, payload => received[index].push(payload));
+          }
+        },
+      });
+    }
+    return { state, host, blind: contexts[0], informed: contexts[1], received };
+  }
+
+  it('hides them from getState() and from the events, without any change to the player', async () => {
+    const tracks = [...localTracks(), ...remoteTracks()];
+    const before = structuredClone(tracks);
+    const { state, host, blind, informed, received } = await setUp(tracks);
+    host.emitPlayerEvent('stateChange', state);
+    host.emitPlayerEvent('trackChange', { track: tracks[1], index: 1 });
+    host.emitPlayerEvent('playlistChange', { tracks, currentIndex: 0 });
+    host.emitPlayerEvent('trackChange', { track: null, index: -1 });
+
+    const given = JSON.stringify([blind.getState(), received[0]]);
+    for (const part of HIDDEN.slice(0, 2)) {
+      assert.ok(!given.includes(part), part);
+    }
+    const seen = blind.getState();
+    assert.deepEqual(
+      seen.tracks.map(({ id, src, filePath, title }) => [id, src, filePath, title]),
+      [
+        ...localTracks().map(({ id, title }) => [id, '', undefined, title]),
+        ...remoteTracks().map(({ id, src, title }) => [id, src, undefined, title]),
+      ],
+    );
+    assert.equal(seen.currentTrack, seen.tracks[0]);
+    assert.equal(received[0].length, 4);
+
+    assert.equal(informed.getState(), state);
+    assert.equal(received[1][0], state);
+    assert.deepEqual(tracks, before);
+  });
+
+  it('shows a track changed since', async () => {
+    const tracks = localTracks();
+    const { state, host, blind, received } = await setUp(tracks);
+    assert.equal(blind.getState().tracks[1].title, 'Blob');
+
+    // As the player does: the track is changed in place, and the list is a new one.
+    Object.assign(tracks[1], { title: 'New title' });
+    state.tracks = [...tracks];
+    assert.equal(blind.getState().tracks[1].title, 'New title');
+    // The current track is right even without a new list.
+    Object.assign(tracks[0], { title: 'Newer title', duration: 12 });
+    assert.deepEqual([blind.getState().currentTrack?.title, blind.getState().tracks[0].duration], ['Newer title', 12]);
+    host.emitPlayerEvent('trackChange', { track: tracks[2], index: 2 });
+    assert.equal((received[0].at(-1) as { track: Track }).track.src, '');
+  });
+
+  it('reads each track of a long playlist once, however many updates there are', async () => {
+    let reads = 0;
+    const tracks = Array.from({ length: 2000 }, (_, i) => {
+      const track: Track = { id: String(i), src: `blob:${i}`, title: 'x' };
+      return Object.defineProperty(track, 'filePath', { enumerable: true, get: () => ((reads += 1), `/music/${i}.mp3`) });
+    });
+    const { state, host, blind } = await setUp(tracks);
+    host.emitPlayerEvent('stateChange', state);
+    const first = reads;
+    for (let i = 0; i < 100; i += 1) {
+      host.emitPlayerEvent('stateChange', { ...state, currentTime: i });
+      host.emitPlayerEvent('timeUpdate', { currentTime: i, duration: 100, remaining: 100 - i });
+      blind.getState();
+    }
+    // Only the current track, twice at each round.
+    assert.ok(first >= 2000 && first < 6100, String(first));
+    assert.ok(reads - first <= 100 * 2 * 3, String(reads - first));
   });
 });

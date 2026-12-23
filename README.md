@@ -18,7 +18,7 @@ One tiny codebase produces:
 - **Playlist manager**: Open files, open folders, Drag & Drop anywhere on the player, instant search/filter, accessible keyboard & button reordering (`ds-sortable`), Import `.m3u` / `.m3u8` / `.pls`, Export `.m3u8`, and offline local filename + ID3v1/ID3v2 tag reading (zero network calls).
 - **Minimalist theme with 5 live color schemes**: `obsidian`, `slate`, `amber`, `emerald`, and `sand`, powered by `dot-stash` scoped SCSS design tokens.
 - **Built for theming with `ds-trigger`**: Every player control uses `<ds-trigger target="#mplay3r" action="...">` invoking public `@Method()`s on `<mplay3r-app>` — including a `headless` mode for Phase 2 radical themes.
-- **Keyboard shortcuts**: `Space` Play/Pause, `Z` Prev, `X` Play, `C` Pause, `V` Stop, `B` Next, `S` Shuffle, `R` Repeat, `M` Mute, `←`/`→` Seek ±5s, `↑`/`↓` Volume ±5%.
+- **Keyboard shortcuts**: `Space` Play/Pause, `Z` Prev, `X` Play, `C` Pause / resume (toggle), `V` Stop, `B` Next, `S` Shuffle, `R` Repeat, `M` Mute, `←`/`→` Seek ±5s, `↑`/`↓` Volume ±5%.
 
 ---
 

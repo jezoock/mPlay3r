@@ -34,6 +34,16 @@ interface Shelf {
   show?: () => void;
 }
 
+/** The whole reason of a failed activation is in the card of the plugin. */
+const brief = (reason = 'unknown error') => (reason.length > 160 ? `${reason.slice(0, 160)}…` : reason);
+
+const cardError = (reason?: string) =>
+  reason && (
+    <p class="mp-store__card-error" tabindex="0">
+      {reason}
+    </p>
+  );
+
 /** By plugin host: each player has its own, and gets a new one after a removal from the page. */
 const shelves = new WeakMap<object, Shelf>();
 
@@ -168,7 +178,7 @@ export class MpStore {
       const record = await this.shelf!.store.installFromCatalog(item, this.pluginHost);
       if (record.status === 'error') {
         this.mpStoreNotify.emit({
-          message: `Installed "${item.manifest.name}" with activation error: ${record.lastError || 'unknown error'}`,
+          message: `Installed "${item.manifest.name}" with activation error: ${brief(record.lastError)}`,
           variant: 'warning',
         });
       } else {
@@ -197,7 +207,7 @@ export class MpStore {
       if (enabled) {
         const rec = await this.pluginHost.enable(pluginId);
         if (rec.status === 'error') {
-          this.mpStoreNotify.emit({ message: rec.lastError || 'Plugin activation failed.', variant: 'error' });
+          this.mpStoreNotify.emit({ message: brief(rec.lastError || 'Plugin activation failed.'), variant: 'error' });
         }
       } else {
         await this.pluginHost.disable(pluginId);
@@ -224,9 +234,11 @@ export class MpStore {
     this.busyPluginId = '__local__';
     try {
       const record = await this.shelf!.store.installFromLocalFile(file, this.pluginHost);
+      const failed = record.status === 'error';
+      const imported = `Imported "${record.manifest.name}" v${record.manifest.version}`;
       this.mpStoreNotify.emit({
-        message: `Imported "${record.manifest.name}" v${record.manifest.version}`,
-        variant: record.status === 'error' ? 'warning' : 'success',
+        message: failed ? `${imported} with activation error: ${brief(record.lastError)}` : imported,
+        variant: failed ? 'warning' : 'success',
       });
     } catch (error) {
       this.mpStoreNotify.emit({
@@ -424,6 +436,7 @@ export class MpStore {
                 </div>
               </div>
               <p class="mp-store__card-desc">{rec.manifest.description}</p>
+              {cardError(rec.lastError)}
             </article>
           ))}
 
@@ -497,6 +510,7 @@ export class MpStore {
                   </div>
 
                   <p class="mp-store__card-desc">{manifest.description}</p>
+                  {cardError(this.installedPlugins.find(rec => rec.manifest.id === manifest.id)?.lastError)}
 
                   <div class="mp-store__card-meta">
                     {!item.compatible && <ds-badge type="warning">Requires mPlay3r ≥ {manifest.minCoreVersion}</ds-badge>}

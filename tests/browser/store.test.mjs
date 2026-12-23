@@ -186,6 +186,48 @@ test('an answer arriving after the panel was closed is used at the next opening'
   assert.deepEqual(asked, ['one']);
 });
 
+const brokenSource = `export default {
+  manifest: ${JSON.stringify(pluginOf('broken', 'Broken plugin'))},
+  activate() { throw new Error('<b>boom</b> ' + 'x'.repeat(2000) + ' end of reason'); },
+};
+`;
+
+test('the reason of a failure is shown when importing and in both kinds of cards', async t => {
+  const { page } = await openWith(t, { one: listing(pluginOf('listed', 'Listed plugin')) });
+  await toggle(page);
+  await card(page, 'Listed plugin').waitFor();
+  await page
+    .locator('mp-store input[type="file"]')
+    .setInputFiles({ name: 'broken.js', mimeType: 'text/javascript', buffer: Buffer.from(brokenSource) });
+
+  const toast = page.locator('mplay3r-app .ds-toaster__message', { hasText: 'Imported "Broken plugin"' }).first();
+  await toast.waitFor({ state: 'attached', timeout: 3000 });
+  const message = await toast.textContent();
+  assert.match(message, /activation error: <b>boom<\/b>/);
+  assert.ok(message.length < 300, `a message of ${message.length} characters`);
+
+  const reason = card(page, 'Broken plugin').locator('.mp-store__card-error');
+  await reason.waitFor({ timeout: 3000 });
+  assert.match(await reason.textContent(), /<b>boom<\/b>.*end of reason/);
+  assert.equal(await reason.locator('b').count(), 0);
+  assert.ok((await reason.boundingBox()).height < 100);
+
+  await page.evaluate(
+    manifest =>
+      document.querySelector('mplay3r-app').registerPlugin(
+        {
+          manifest,
+          activate: () => {
+            throw new Error('listed failure');
+          },
+        },
+        true,
+      ),
+    pluginOf('listed', 'Listed plugin'),
+  );
+  await card(page, 'Listed plugin').locator('.mp-store__card-error', { hasText: 'listed failure' }).waitFor({ timeout: 3000 });
+});
+
 test('a file which is too large is refused without being read', async t => {
   const { page } = await openWith(t, { one: listing() });
   await page.evaluate(() => {

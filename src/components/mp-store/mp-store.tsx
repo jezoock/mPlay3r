@@ -48,6 +48,13 @@ export class MpStore {
   private unsubscribeHost?: PluginDisposer;
   private localFileInputEl?: HTMLInputElement;
 
+  /** Runs before the first load, then alone each time the player is moved in the page. */
+  connectedCallback() {
+    this.unsubscribeHost?.();
+    this.unsubscribeHost = this.pluginHost?.subscribe(this.syncInstalled);
+    this.syncInstalled();
+  }
+
   async componentWillLoad() {
     this.activeStore =
       this.store ??
@@ -55,14 +62,6 @@ export class MpStore {
         coreVersion: this.coreVersion,
         initialRegistries: this.registries,
       });
-
-    if (this.pluginHost) {
-      this.installedPlugins = this.pluginHost.getPlugins();
-      this.unsubscribeHost = this.pluginHost.subscribe(() => {
-        this.installedPlugins = this.pluginHost?.getPlugins() ?? [];
-        this.catalogItems = this.activeStore.buildCatalogItems(this.installedPlugins);
-      });
-    }
 
     this.registryUrls = await this.activeStore.getRegistryUrls();
     await this.refresh();
@@ -72,12 +71,18 @@ export class MpStore {
     this.unsubscribeHost?.();
   }
 
+  private syncInstalled = () => {
+    this.installedPlugins = this.pluginHost?.getPlugins() ?? [];
+    this.catalogItems = this.activeStore?.buildCatalogItems(this.installedPlugins) ?? [];
+  };
+
   private refresh = async () => {
     this.loading = true;
     this.statusError = '';
     try {
       const result = await this.activeStore.refreshCatalog(this.installedPlugins);
-      this.catalogItems = result.items;
+      // The installed plugins may have changed during the request.
+      this.syncInstalled();
       if (result.errors.length > 0 && result.items.length === 0) {
         this.statusError = result.errors.map(e => `${e.url}: ${e.message}`).join(' · ');
       }

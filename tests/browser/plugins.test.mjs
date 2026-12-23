@@ -172,7 +172,10 @@ test('a plugin comes back with a player removed and put back', async t => {
   await page.waitForFunction(() => window.__log.includes('stop returning@1.0.0'));
   await page.evaluate(() => document.querySelector('main').append(window.__player));
   await waitForPlugin(page, 'returning', 'active');
-  assert.deepEqual(await log(page), ['load', 'start', 'stop', 'load', 'start'].map(event => `${event} returning@1.0.0`));
+  assert.deepEqual(
+    await log(page),
+    ['load', 'start', 'stop', 'load', 'start'].map(event => `${event} returning@1.0.0`),
+  );
 });
 
 test('the player is displayed and usable while plugins start, and one of them never does', async t => {
@@ -181,7 +184,8 @@ test('the player is displayed and usable while plugins start, and one of them ne
   await waitForPlugin(page, 'stuck', 'active');
   await importAndWait(page, 'broken', { activate: 'if (window.__stuck) throw new Error("no network");' });
   await importAndWait(page, 'busy', {
-    activate: 'window.__startedAt = performance.now(); const end = performance.now() + 700; while (window.__stuck && performance.now() < end);',
+    activate:
+      'window.__startedAt = performance.now(); const end = performance.now() + 700; while (window.__stuck && performance.now() < end);',
   });
   await page.addInitScript(() => (window.__stuck = true));
 
@@ -255,7 +259,9 @@ test('a player without saved plugins does not load the code that restores them',
   await reload(page);
   await pause(500);
   const after = (await scripts()).filter(name => name.includes('/build/'));
-  const texts = await Promise.all(before.filter(name => !after.includes(name)).map(name => page.evaluate(url => fetch(url).then(r => r.text()), name)));
+  const texts = await Promise.all(
+    before.filter(name => !after.includes(name)).map(name => page.evaluate(url => fetch(url).then(r => r.text()), name)),
+  );
   assert.ok(
     texts.some(text => text.includes(DB_NAME)),
     'the storage code is a separate file, loaded on demand',

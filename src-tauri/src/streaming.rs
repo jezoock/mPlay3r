@@ -38,7 +38,25 @@ pub fn mime_for_audio(path: &Path) -> &'static str {
 }
 
 /// Parses a single HTTP `Range: bytes=start-end` header into inclusive `(start, end)` bounds.
+///
+/// Shortens long ranges, for answers that are built in memory.
 pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
+    parse_capped_byte_range(header, total_len, MAX_RANGE_CHUNK_BYTES, MAX_EXPLICIT_RANGE_BYTES)
+}
+
+/// Same as [`parse_byte_range`] without shortening anything, for servers that send files block by block.
+///
+/// WebKitGTK does not always ask for the rest of a shortened range: tracks then end early or cannot seek.
+pub fn parse_full_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
+    parse_capped_byte_range(header, total_len, u64::MAX, u64::MAX)
+}
+
+fn parse_capped_byte_range(
+    header: &str,
+    total_len: u64,
+    max_open_len: u64,
+    max_explicit_len: u64,
+) -> Option<(u64, u64)> {
     if total_len == 0 {
         return None;
     }
@@ -52,7 +70,7 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
         if suffix == 0 {
             return None;
         }
-        let capped = suffix.min(MAX_EXPLICIT_RANGE_BYTES);
+        let capped = suffix.min(max_explicit_len);
         let start = total_len.saturating_sub(capped);
         return Some((start, total_len - 1));
     }
@@ -63,7 +81,7 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
     }
     let requested_end = if end_str.is_empty() {
         start
-            .saturating_add(MAX_RANGE_CHUNK_BYTES - 1)
+            .saturating_add(max_open_len - 1)
             .min(total_len - 1)
     } else {
         let parsed_end = end_str.parse::<u64>().ok()?;
@@ -71,7 +89,7 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
             return None;
         }
         parsed_end
-            .min(start.saturating_add(MAX_EXPLICIT_RANGE_BYTES - 1))
+            .min(start.saturating_add(max_explicit_len - 1))
             .min(total_len - 1)
     };
     Some((start, requested_end))
@@ -165,6 +183,17 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=500-200", 1000), None);
         assert_eq!(parse_byte_range("bytes=0-10", 0), None);
         assert_eq!(parse_byte_range("items=0-10", 1000), None);
+    }
+
+    #[test]
+    fn full_byte_ranges_are_never_shortened() {
+        let total = 50_000_000;
+        assert_eq!(parse_full_byte_range("bytes=0-", total), Some((0, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=7-", total), Some((7, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=7-49999999", total), Some((7, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=-40000000", total), Some((10_000_000, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=0-99", total), Some((0, 99)));
+        assert_eq!(parse_full_byte_range("bytes=50000000-", total), None);
     }
 
     #[test]

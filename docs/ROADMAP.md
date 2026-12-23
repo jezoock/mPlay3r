@@ -19,7 +19,7 @@ flowchart TD
   end
 
   subgraph P2["Phase 2 — Plugins, Store & Thèmes"]
-    PR5 & PR6 --> PR7["PR #7 · Plugin SDK & Host sandboxé"]
+    PR5 & PR6 --> PR7["PR #7 · Plugin SDK & Host à permissions"]
     PR7 --> PR8["PR #8 · Store intégré & registre JSON (SHA-256)"]
     PR8 --> PR9["PR #9 · Plugin Radio (Webradios & Hertziennes)"]
     PR9 --> PR10["PR #10 · Plugin Podcasts & Plateformes"]
@@ -110,15 +110,15 @@ flowchart TD
 > [!TIP]
 > **Séparation des dépôts (validée)** :
 >
-> - **`jezoock/mPlay3r`** : SDK Plugins + Host sandboxé (PR #7) et Store intégré (PR #8).
+> - **`jezoock/mPlay3r`** : SDK Plugins + Host à permissions déclarées (PR #7) et Store intégré (PR #8).
 > - **`jezoock/mPlay3r-addons`** : Registre JSON + tous les plugins et thèmes officiels (PR #9 à PR #15 + micro-plugins de radios par box FAI).
 
-### PR #7 (`mPlay3r`) — SDK Plugins (`@mplay3r/plugin-sdk`) & Host sandboxé
+### PR #7 (`mPlay3r`) — SDK Plugins (`@mplay3r/plugin-sdk`) & Host à permissions déclarées
 
 - **Branche** : `feat/pr-07-plugin-sdk-and-host`
 - **Contenu** :
   - Contrats TypeScript pour les 6 catégories de plugins : `source` (radios/podcasts/plateformes), `broadcast` (diffusion/partage), `visualizer`, `scraper`, `dsp`, `theme`.
-  - `PluginHost` : cycle de vie (`install`, `enable`, `disable`, `uninstall`), permissions déclaratives (`audio-analyser`, `audio-context`, `network`, `local-server`, `ui-slot`, `theme`), isolation des erreurs, code installé gardé dans IndexedDB sur toutes les plateformes.
+  - `PluginHost` : cycle de vie (`install`, `enable`, `disable`, `uninstall`), permissions déclaratives (`audio-analyser`, `audio-context`, `network`, `local-server`, `ui-slot`, `theme`), qui limitent l'API fournie mais n'isolent pas le code, confinement des erreurs, code installé gardé dans IndexedDB sur toutes les plateformes.
   - Slots UI dédiés dans `<mplay3r-app>` (onglet/panneau plugin, zone visualiseur, zone info piste) toujours pilotables via `ds-trigger`.
 - **Tests inclus** :
   - Tests unitaires du `PluginHost` (cycle de vie, refus d'accès hors permissions déclarées, isolation des exceptions d'un plugin, persistance de l'état activé/désactivé).

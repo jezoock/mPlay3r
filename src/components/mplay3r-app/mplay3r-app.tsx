@@ -762,13 +762,13 @@ export class MPlay3rApp {
     return this.engine.getAudioContext();
   }
 
-  /** Returns the sandboxed Phase 2 PluginHost instance bound to this player. */
+  /** Returns the Phase 2 PluginHost instance bound to this player. */
   @Method()
   async getPluginHost(): Promise<PluginHost> {
     return this.pluginHost;
   }
 
-  /** Installs (and optionally activates) a plugin into this player's sandboxed PluginHost. */
+  /** Installs (and optionally activates) a plugin into this player's PluginHost. */
   @Method()
   async registerPlugin(plugin: MPlay3rPlugin, enable?: boolean): Promise<InstalledPluginRecord> {
     return this.pluginHost.install(plugin, enable !== undefined ? { enable } : {});

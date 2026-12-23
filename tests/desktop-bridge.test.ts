@@ -100,7 +100,7 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
         case 'resolve_audio_paths':
           return [{ path: '/music/saved.ogg', url: 'mplay3r://localhost/%2Fmusic%2Fsaved.ogg', name: 'saved.ogg' }];
         case 'pick_playlist_file':
-          return { name: 'mix.m3u8', content: '#EXTM3U\n/music/saved.ogg\n' };
+          return { name: 'mix.m3u8', content: '#EXTM3U\n/music/saved.ogg\n', dir: '/music' };
         case 'save_playlist_file':
           return true;
         case 'save_persisted_state':
@@ -168,6 +168,7 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
 
     const pickedPl = await bridge.pickPlaylistFile();
     assert.equal(pickedPl?.name, 'mix.m3u8');
+    assert.equal(pickedPl?.dir, '/music');
 
     const exported = await bridge.savePlaylistFile('#EXTM3U\n', 'portable.m3u8');
     assert.equal(exported, true);

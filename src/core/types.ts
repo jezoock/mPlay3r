@@ -143,6 +143,14 @@ export interface WriteAudioTagsResult {
   bytesWritten: number;
 }
 
+/** A playlist file chosen with the native picker. */
+export interface PickedPlaylistFile {
+  name: string;
+  content: string;
+  /** Absolute folder of the file, in native form; relative entries start from it. Missing or empty when unknown. */
+  dir?: string;
+}
+
 /** Optional native desktop platform bridge (implemented by Tauri v2 in PR #6 / PR #18; omitted on Web/Embed). */
 export interface PlatformBridge {
   isDesktop(): boolean;
@@ -150,7 +158,7 @@ export interface PlatformBridge {
   pickAudioFiles(): Promise<DesktopAudioFile[] | null>;
   pickAudioFolder(): Promise<DesktopAudioFile[] | null>;
   resolveAudioPaths(paths: string[]): Promise<DesktopAudioFile[] | null>;
-  pickPlaylistFile(): Promise<{ name: string; content: string } | null>;
+  pickPlaylistFile(): Promise<PickedPlaylistFile | null>;
   savePlaylistFile(content: string, defaultName?: string): Promise<boolean>;
   startLanShareServer?(config: LanShareServerConfig): Promise<LanShareServerStatus | null>;
   stopLanShareServer?(): Promise<boolean>;

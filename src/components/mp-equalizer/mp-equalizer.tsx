@@ -1,10 +1,7 @@
 import { Component, Event, EventEmitter, h, Host, Prop } from '@stencil/core';
 import { DEFAULT_EQUALIZER_STATE, EQ_BAND_LABELS, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, formatDb } from '../../core';
 import type { EqualizerState } from '../../core';
-
-interface RangeHostRef extends HTMLElement {
-  refresh?: () => Promise<void>;
-}
+import type { RangeHostRef } from '../range-host';
 
 /**
  * Classic 10-band Winamp graphic equalizer (60Hz .. 16kHz) + Preamp.

@@ -31,6 +31,7 @@ import type {
   TrackInput,
 } from '../../core';
 import { getDefaultPlatformBridge } from '../../core/desktop-bridge';
+import { CORE_VERSION } from '../../core/internal';
 import { PluginHost } from '../../plugins/host';
 import { createMemoryPluginStorage } from '../../plugins/storage';
 import type {
@@ -43,7 +44,6 @@ import type {
   TrackMetadataPatch,
 } from '../../plugins/types';
 
-const CORE_VERSION = '0.1.0';
 let instanceCounter = 0;
 
 /** Delay that groups settings changes into one write. */

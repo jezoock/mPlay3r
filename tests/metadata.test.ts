@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { extractLocalFileMetadata, parseFilenameMetadata, parseId3TagsFromBuffer } from '../src/core/metadata';
+import { splitArtistTitle } from '../src/core/internal';
 
 function buildId3v23(frames: Array<{ id: string; text: string; encoding?: number }>): ArrayBuffer {
   const chunks: Uint8Array[] = [];
@@ -208,5 +209,31 @@ describe('local file metadata extraction', () => {
       0,
     ]);
     assert.equal(parseId3TagsFromBuffer(new Uint8Array([...tag, ...utf16]).buffer).artist, 'A; B');
+  });
+});
+
+describe('splitArtistTitle', () => {
+  it('splits on each of the three dashes when surrounded by spaces', () => {
+    assert.deepEqual(splitArtistTitle('Daft Punk - Aerodynamic'), { artist: 'Daft Punk', title: 'Aerodynamic' });
+    assert.deepEqual(splitArtistTitle('Sigur Rós – Hoppípolla'), { artist: 'Sigur Rós', title: 'Hoppípolla' });
+    assert.deepEqual(splitArtistTitle('Radiohead — Creep'), { artist: 'Radiohead', title: 'Creep' });
+  });
+
+  it('splits at the first separator when there are several', () => {
+    assert.deepEqual(splitArtistTitle('A - B - C'), { artist: 'A', title: 'B - C' });
+  });
+
+  it('does not split a dash without surrounding spaces', () => {
+    assert.equal(splitArtistTitle('boards_of_canada-roygbiv'), null);
+    assert.equal(splitArtistTitle('Artist-Title'), null);
+  });
+
+  it('returns null when there is no separator', () => {
+    assert.equal(splitArtistTitle('Just a title'), null);
+  });
+
+  it('returns null when one side is empty after trimming', () => {
+    assert.equal(splitArtistTitle('  - Title'), null);
+    assert.equal(splitArtistTitle('Artist -  '), null);
   });
 });

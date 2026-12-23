@@ -1,6 +1,6 @@
 // Release-readiness & GitHub Pages subpath verifier for mPlay3r.
 // Checks version parity across package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json,
-// CORE_VERSION in mplay3r-app.tsx, CHANGELOG.md, and validates subpath-safe PWA/Embed asset URLs.
+// CORE_VERSION in src/core/internal.ts, CHANGELOG.md, and validates subpath-safe PWA/Embed asset URLs.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,8 +26,8 @@ export function collectReleaseChecks() {
   const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
   const tauriVersion = tauriConf.version;
 
-  const appTsx = readText('src/components/mplay3r-app/mplay3r-app.tsx');
-  const coreMatch = /const\s+CORE_VERSION\s*=\s*'([^']+)'/.exec(appTsx);
+  const internalTs = readText('src/core/internal.ts');
+  const coreMatch = /const\s+CORE_VERSION\s*=\s*'([^']+)'/.exec(internalTs);
   const coreVersion = coreMatch?.[1];
 
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pkgVersion || '')) {

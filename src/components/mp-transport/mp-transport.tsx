@@ -1,10 +1,7 @@
 import { Component, Event, EventEmitter, h, Host, Prop, State, Watch } from '@stencil/core';
 import { formatBalance, formatTime } from '../../core';
 import type { PlaybackStatus, RepeatMode, Track } from '../../core';
-
-interface RangeHostRef extends HTMLElement {
-  refresh?: () => Promise<void>;
-}
+import type { RangeHostRef } from '../range-host';
 
 /**
  * Main Winamp-inspired minimalist transport deck.

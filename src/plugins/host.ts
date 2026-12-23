@@ -1,3 +1,4 @@
+import { safeFetcher } from '../core/internal';
 import { createDefaultPluginStorage, createScopedPluginStorage, loadPluginRegistry, updatePluginRegistry } from './storage';
 import type { PersistedPluginEntry, PluginOrigin, PluginStorageBackend } from './storage';
 import { PluginPermissionError, PluginValidationError } from './types';
@@ -713,8 +714,7 @@ export class PluginHost {
       },
       fetch: async (input: string | URL, init?: RequestInit) => {
         requirePerm('network');
-        const customFetcher = this.adapter.fetcher;
-        return customFetcher && customFetcher !== globalThis.fetch ? customFetcher(input, init) : globalThis.fetch(input, init);
+        return safeFetcher(this.adapter.fetcher)(input, init);
       },
       registerSlot: (slot: PluginSlotDescriptor): PluginDisposer => {
         requirePerm('ui-slot');

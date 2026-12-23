@@ -1,4 +1,5 @@
 import { getFileExtension } from './format';
+import { splitArtistTitle } from './internal';
 
 /** Upper bound on the bytes read for an ID3v2 tag, whatever size it announces. */
 const MAX_ID3V2_BYTES = 1024 * 1024;
@@ -46,13 +47,9 @@ export function parseFilenameMetadata(nameOrUrl: string): LocalTrackMetadata {
     return { title: base || 'Untitled Track', format };
   }
 
-  const separatorMatch = stem.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (separatorMatch) {
-    const artist = separatorMatch[1].trim();
-    const title = separatorMatch[2].trim();
-    if (artist && title) {
-      return { artist, title, format };
-    }
+  const separated = splitArtistTitle(stem);
+  if (separated) {
+    return { artist: separated.artist, title: separated.title, format };
   }
 
   return { title: stem, format };

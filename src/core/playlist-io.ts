@@ -1,4 +1,5 @@
 import { getFileExtension, isAudioFilename, isPlaylistFilename } from './format';
+import { safeFetcher, splitArtistTitle } from './internal';
 import { parseFilenameMetadata } from './metadata';
 import { normalizeTrackInput } from './playlist-store';
 import type { Track, TrackInput } from './types';
@@ -59,12 +60,12 @@ function parseExtInf(rest: string): { duration?: number; title?: string; artist?
     return { duration };
   }
 
-  const splitMatch = displayPart.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (splitMatch) {
+  const split = splitArtistTitle(displayPart);
+  if (split) {
     return {
       duration,
-      artist: splitMatch[1].trim(),
-      title: splitMatch[2].trim(),
+      artist: split.artist,
+      title: split.title,
     };
   }
 
@@ -119,10 +120,10 @@ export function parsePls(content: string, baseUrl?: string): TrackInput[] {
       let title = entry.title || fallback.title;
       let artist = fallback.artist;
       if (entry.title) {
-        const splitMatch = entry.title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-        if (splitMatch) {
-          artist = splitMatch[1].trim();
-          title = splitMatch[2].trim();
+        const split = splitArtistTitle(entry.title);
+        if (split) {
+          artist = split.artist;
+          title = split.title;
         }
       }
       return {
@@ -177,7 +178,7 @@ export async function resolveTracksInput(input: TrackInput[] | string, fetcher?:
 
   if (isPlaylistFilename(trimmed)) {
     try {
-      const response = fetcher && fetcher !== globalThis.fetch ? await fetcher(trimmed) : await globalThis.fetch(trimmed);
+      const response = await safeFetcher(fetcher)(trimmed);
       if (!response.ok) {
         return { tracks: [], error: 'fetch-failed' };
       }

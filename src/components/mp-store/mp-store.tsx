@@ -5,6 +5,7 @@ import type { StoreCatalogItem } from '../../plugins/registry';
 import { PluginStore } from '../../plugins/store';
 import type { CatalogRefreshResult } from '../../plugins/store';
 import type { InstalledPluginRecord, PluginCategory, PluginDisposer } from '../../plugins/types';
+import { CORE_VERSION } from '../../core/internal';
 
 const STORE_CATEGORIES: Array<{ id: PluginCategory | 'all'; label: string }> = [
   { id: 'all', label: 'All' },
@@ -60,7 +61,7 @@ export class MpStore {
   @Prop() pluginHost?: PluginHost;
   @Prop() store?: PluginStore;
   @Prop() registries?: string[];
-  @Prop() coreVersion = '0.1.0';
+  @Prop() coreVersion = CORE_VERSION;
 
   @Event() mpStoreNotify!: EventEmitter<{ message: string; variant?: '' | 'success' | 'warning' | 'error' }>;
 

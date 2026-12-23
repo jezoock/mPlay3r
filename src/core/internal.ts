@@ -28,3 +28,6 @@ export function splitArtistTitle(text: string): { artist: string; title: string 
 export function safeFetcher(custom?: typeof fetch): typeof fetch {
   return (...args: Parameters<typeof fetch>) => (custom && custom !== globalThis.fetch ? custom(...args) : globalThis.fetch(...args));
 }
+
+/** Version of the core API, checked against package.json by scripts/check-release.mjs. */
+export const CORE_VERSION = '0.1.0';

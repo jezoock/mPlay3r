@@ -1076,7 +1076,9 @@ export class MPlay3rApp {
         }
         this.emitState();
       },
-      onTimeUpdate: ({ currentTime, duration, buffered }) => {
+      onTimeUpdate: ({ currentTime, duration: mediaDuration, buffered }) => {
+        // The audio element keeps the last media when the playlist is emptied, and may still send an update.
+        const duration = this.playlist.getCurrentTrack() ? mediaDuration : 0;
         this.currentTime = currentTime;
         this.duration = duration;
         this.buffered = buffered;

@@ -270,6 +270,19 @@ test('the ranges draw their value after any change of value, bounds or display',
   await waitForRange(page, 'Playback position', { value: 0 });
 });
 
+test('emptying the playlist while playing also empties the position bar', async t => {
+  const { page } = await harness.open(t);
+  await callPlayer(page, 'addTracks', [[{ src: harness.server.wavUrl('only'), title: 'only' }]]);
+  await callPlayer(page, 'play');
+  await waitForState(page, s => s.duration > 0 && s.currentTime > 0.3);
+  await callPlayer(page, 'clearPlaylist');
+  // Longer than the interval between two updates of the audio element.
+  await page.waitForTimeout(600);
+  assert.equal((await callPlayer(page, 'getState')).duration, 0);
+  assert.equal(await page.locator('.mp-transport__seek input').isDisabled(), true);
+  assert.equal(await page.locator('.mp-transport__seek input').getAttribute('max'), '100');
+});
+
 test('dragging the position is not disturbed by the playback, and the balance snaps to the center', async t => {
   const { page } = await harness.open(t);
   await callPlayer(page, 'addTracks', [[track('long')]]);

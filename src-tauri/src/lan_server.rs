@@ -1,5 +1,5 @@
 use crate::streaming::{
-    is_supported_audio, mime_for_audio, parse_byte_range, scan_folder_recursive,
+    is_supported_audio, mime_for_audio, parse_full_byte_range, scan_folder_recursive,
 };
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
@@ -1374,7 +1374,7 @@ fn stream_audio_file(
     let mime = mime_for_audio(path);
 
     if let Some(range_header) = req.headers.get("range") {
-        let Some((start, end)) = parse_byte_range(range_header, total) else {
+        let Some((start, end)) = parse_full_byte_range(range_header, total) else {
             let cr = format!("bytes */{total}");
             return write_response(
                 client,
@@ -2103,7 +2103,7 @@ mod tests {
         assert_eq!(header(&head, "Accept-Ranges"), Some("bytes"));
         assert_body_matches(&mut sock, 0, BIG_FILE_BYTES);
 
-        // The server shortens long ranges, so a client asks again from where the last one ended.
+        // A client asks again from where the last answer ended, should the server shorten a range.
         let mut start = 0;
         while start < BIG_FILE_BYTES {
             let last = BIG_FILE_BYTES - 1;
@@ -2115,6 +2115,26 @@ mod tests {
             assert_eq!(header(&head, "Content-Range"), Some(expected.as_str()));
             assert_body_matches(&mut sock, start, end);
             start = end;
+        }
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WebKitGTK plays only what a shortened range contains, instead of asking for the rest.
+    #[test]
+    fn long_ranges_are_answered_in_full() {
+        let dir = temp_dir("full_range");
+        write_big_file(&dir.join("big.flac"));
+        let mgr = LanServerManager::default();
+        let port = mgr.start(config(&dir, "654321")).unwrap().port.unwrap();
+
+        let last = BIG_FILE_BYTES - 1;
+        for (range, start) in [("0-", 0), ("4096-", 4096), (&format!("0-{last}"), 0)] {
+            let (mut sock, head) = request_track(port, &format!("Range: bytes={range}\r\n"));
+            let expected = format!("bytes {start}-{last}/{BIG_FILE_BYTES}");
+            assert_eq!(header(&head, "Content-Range"), Some(expected.as_str()));
+            assert_body_matches(&mut sock, start, BIG_FILE_BYTES);
         }
 
         assert!(mgr.stop());

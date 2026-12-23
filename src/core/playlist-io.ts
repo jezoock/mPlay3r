@@ -60,16 +60,7 @@ function parseExtInf(rest: string): { duration?: number; title?: string; artist?
     return { duration };
   }
 
-  const split = splitArtistTitle(displayPart);
-  if (split) {
-    return {
-      duration,
-      artist: split.artist,
-      title: split.title,
-    };
-  }
-
-  return { duration, title: displayPart };
+  return { duration, ...splitArtistTitle(displayPart) };
 }
 
 /**
@@ -117,19 +108,12 @@ export function parsePls(content: string, baseUrl?: string): TrackInput[] {
     .map(([, entry]) => {
       const file = entry.file as string;
       const fallback = parseEntryMetadata(file, baseUrl);
-      let title = entry.title || fallback.title;
-      let artist = fallback.artist;
-      if (entry.title) {
-        const split = splitArtistTitle(entry.title);
-        if (split) {
-          artist = split.artist;
-          title = split.title;
-        }
-      }
+      // An entry without "Artist - " in its title keeps the artist found in the file name.
+      const named = entry.title ? { ...fallback, ...splitArtistTitle(entry.title) } : fallback;
       return {
         src: resolveTrackSource(file, baseUrl),
-        title,
-        artist,
+        title: named.title,
+        artist: named.artist,
         duration: entry.length,
         format: fallback.format,
         filePath: isNativeFilePath(file) ? file : undefined,

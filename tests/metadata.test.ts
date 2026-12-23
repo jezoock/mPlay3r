@@ -224,16 +224,16 @@ describe('splitArtistTitle', () => {
   });
 
   it('does not split a dash without surrounding spaces', () => {
-    assert.equal(splitArtistTitle('boards_of_canada-roygbiv'), null);
-    assert.equal(splitArtistTitle('Artist-Title'), null);
+    assert.deepEqual(splitArtistTitle('boards_of_canada-roygbiv'), { title: 'boards_of_canada-roygbiv' });
+    assert.deepEqual(splitArtistTitle('Artist-Title'), { title: 'Artist-Title' });
   });
 
-  it('returns null when there is no separator', () => {
-    assert.equal(splitArtistTitle('Just a title'), null);
+  it('keeps the whole text as the title when there is no separator', () => {
+    assert.deepEqual(splitArtistTitle('Just a title'), { title: 'Just a title' });
   });
 
-  it('returns null when one side is empty after trimming', () => {
-    assert.equal(splitArtistTitle('  - Title'), null);
-    assert.equal(splitArtistTitle('Artist -  '), null);
+  it('keeps the whole text as the title when one side is empty after trimming', () => {
+    assert.deepEqual(splitArtistTitle('  - Title'), { title: '  - Title' });
+    assert.deepEqual(splitArtistTitle('Artist -  '), { title: 'Artist -  ' });
   });
 });

@@ -45,6 +45,12 @@ Version=2
     assert.equal(parsed[1].format, 'FLAC');
   });
 
+  it('keeps the artist of the file name when a PLS title names no artist', () => {
+    const [track] = parsePls('[playlist]\nFile1=Portishead - Roads.mp3\nTitle1=Roads (Live)\n');
+    assert.equal(track.title, 'Roads (Live)');
+    assert.equal(track.artist, 'Portishead');
+  });
+
   it('auto-detects playlist format and round-trips M3U8 serialization', () => {
     const tracks: Track[] = [
       { id: '1', src: 'mplay3r://localhost/a.mp3', filePath: '/music/a.mp3', title: 'Track A', artist: 'Artist A', duration: 123.4 },

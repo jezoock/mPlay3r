@@ -47,12 +47,7 @@ export function parseFilenameMetadata(nameOrUrl: string): LocalTrackMetadata {
     return { title: base || 'Untitled Track', format };
   }
 
-  const separated = splitArtistTitle(stem);
-  if (separated) {
-    return { artist: separated.artist, title: separated.title, format };
-  }
-
-  return { title: stem, format };
+  return { ...splitArtistTitle(stem), format };
 }
 
 /**

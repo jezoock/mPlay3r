@@ -7,23 +7,20 @@ const ARTIST_TITLE_PATTERN = /^(.+?)\s+[-–—]\s+(.+)$/;
 
 /**
  * Splits "Artist - Title" at the first dash (`-`, `–` or `—`) surrounded by whitespace.
- * Returns null when there is no such separator, or when one side is empty after trimming.
+ * Without such a separator, or when one side is empty after trimming, the whole text is the title and `artist` is absent.
  */
-export function splitArtistTitle(text: string): { artist: string; title: string } | null {
+export function splitArtistTitle(text: string): { artist?: string; title: string } {
   const match = text.match(ARTIST_TITLE_PATTERN);
-  if (!match) {
-    return null;
-  }
-  const artist = match[1].trim();
-  const title = match[2].trim();
-  return artist && title ? { artist, title } : null;
+  const artist = match?.[1].trim();
+  const title = match?.[2].trim();
+  return artist && title ? { artist, title } : { title: text };
 }
 
 /**
  * Returns the fetch to call: the custom one when it is set and is not `globalThis.fetch`, the global one otherwise.
  * The comparison runs at call time, so a `fetch` replaced later is honoured.
- * The global fetch is always called as `globalThis.fetch(...)`, never through a detached reference:
- * in browsers a detached `fetch` throws "Illegal invocation".
+ * The result is a plain function, safe to keep in a property: calling the browser's own `fetch` as a method of
+ * another object (`this.fetcher(url)`) throws "Illegal invocation".
  */
 export function safeFetcher(custom?: typeof fetch): typeof fetch {
   return (...args: Parameters<typeof fetch>) => (custom && custom !== globalThis.fetch ? custom(...args) : globalThis.fetch(...args));

@@ -524,6 +524,29 @@ fn handle_stream_request(
     stream_audio_file(&decoded, range)
 }
 
+/// `list` in the syntax of `no_proxy`, with the address of the local media server added.
+#[cfg(target_os = "linux")]
+fn with_loopback_excluded(list: &str) -> String {
+    let list = list.trim();
+    if list.is_empty() {
+        "127.0.0.1".to_string()
+    } else if list == "*" || list.split(',').any(|entry| entry.trim() == "127.0.0.1") {
+        list.to_string()
+    } else {
+        format!("{list},127.0.0.1")
+    }
+}
+
+/// With `http_proxy` set, WebKitGTK sends even loopback requests to the proxy: local files would not play, and
+/// the proxy would receive the access token. Must run before any thread starts, as it changes the environment.
+#[cfg(target_os = "linux")]
+fn exclude_loopback_from_proxy() {
+    let current = ["no_proxy", "NO_PROXY"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|list| !list.trim().is_empty()));
+    std::env::set_var("no_proxy", with_loopback_excluded(&current.unwrap_or_default()));
+}
+
 /// Origin of the application page: the development server under `tauri dev`, never in a published build.
 #[cfg(target_os = "linux")]
 fn page_origin(app: &tauri::App) -> String {
@@ -548,6 +571,8 @@ fn start_local_media_server(app: &tauri::App) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    exclude_loopback_from_proxy();
     let queues = Arc::new(CommandQueues::new());
     let exit_queues = Arc::clone(&queues);
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
@@ -671,6 +696,15 @@ mod tests {
     fn stream_urls_use_the_custom_protocol_without_a_local_media_server() {
         let prefix = if cfg!(windows) { "http://mplay3r.localhost/" } else { "mplay3r://localhost/" };
         assert_eq!(build_stream_url(Path::new("/music/a b.mp3")), format!("{prefix}%2Fmusic%2Fa%20b%2Emp3"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_local_media_server_is_excluded_from_any_proxy() {
+        assert_eq!(with_loopback_excluded(""), "127.0.0.1");
+        assert_eq!(with_loopback_excluded("example.org"), "example.org,127.0.0.1");
+        assert_eq!(with_loopback_excluded("localhost, 127.0.0.1"), "localhost, 127.0.0.1");
+        assert_eq!(with_loopback_excluded("*"), "*");
     }
 
     #[test]

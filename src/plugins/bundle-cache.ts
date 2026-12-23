@@ -17,7 +17,13 @@ const STORE_NAME = 'bundles';
 /** A browser may leave a request without an answer. */
 const DB_TIMEOUT_MS = 3000;
 
+const UNFINISHED_STARTS_KEY = 'unfinished-starts';
+const MAX_UNFINISHED_STARTS = 2;
+/** A page that still answers after this time was not frozen by a plugin that was starting. */
+const START_OVER_MS = 3000;
+
 let unresponsive = false;
+let frozenAtStart: Promise<boolean> | undefined;
 
 /** Opens the database for one transaction, then closes it: an open connection would block the upgrades of other tabs. */
 function runTransaction<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -120,6 +126,27 @@ export async function loadSavedPlugin(storage: PluginStorageBackend, bundles: Pl
     return bundle.bytes;
   });
   return loadPluginModule(bytes);
+}
+
+/**
+ * Tells whether the page froze the last times it started its plugins. Reloading would then freeze it again, before the
+ * user can remove the faulty one. The next start is a normal one again.
+ *
+ * All the players of the page count as one start, which is over once it has lasted long enough or the page is closed.
+ */
+export function hasFrozenAtStart(storage: PluginStorageBackend): Promise<boolean> {
+  return (frozenAtStart ??= (async () => {
+    const isOver = () => void storage.removeItem(UNFINISHED_STARTS_KEY);
+    const unfinished = Number(await storage.getItem(UNFINISHED_STARTS_KEY)) || 0;
+    if (unfinished >= MAX_UNFINISHED_STARTS) {
+      isOver();
+      return true;
+    }
+    await storage.setItem(UNFINISHED_STARTS_KEY, String(unfinished + 1));
+    setTimeout(isOver, START_OVER_MS);
+    addEventListener('pagehide', isOver, { once: true });
+    return false;
+  })());
 }
 
 /** Loads the ES module of a plugin from an ephemeral Blob URL (revoked immediately after import). */

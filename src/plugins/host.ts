@@ -491,6 +491,7 @@ export class PluginHost {
     if (registry.length === 0) {
       return;
     }
+    let paused = false;
     const nextFrame = globalThis.requestAnimationFrame;
     if (nextFrame) {
       // Lets the browser display the player first. The delay is for hidden pages, which have no frames.
@@ -498,25 +499,39 @@ export class PluginHost {
         setTimeout(resolve, 1000);
         nextFrame(() => setTimeout(resolve));
       });
+      if (registry.some(([, saved]) => saved.enabled)) {
+        paused = await this.openCache().then(
+          ({ cache }) => cache.hasFrozenAtStart(this.storageBackend),
+          () => false,
+        );
+      }
+    }
+    if (paused) {
+      void this.adapter.notify(
+        'The player froze while starting its plugins: they are paused. Remove the faulty one in the Store.',
+        'warning',
+      );
     }
     await Promise.all(
       registry.map(([id, saved]) =>
-        this.enqueue(id, stillWanted => this.restorePlugin(id, saved, stillWanted)).catch(() => {
+        this.enqueue(id, stillWanted => this.restorePlugin(id, saved, stillWanted, paused)).catch(() => {
           // One plugin never prevents the others from starting.
         }),
       ),
     );
   }
 
-  private async restorePlugin(id: string, saved: PersistedPluginEntry, stillWanted: StillWanted): Promise<void> {
+  /** `paused` only lists the plugin, disabled until the next start. */
+  private async restorePlugin(id: string, saved: PersistedPluginEntry, stillWanted: StillWanted, paused: boolean): Promise<void> {
     if (this.destroyed || this.pageIds.has(id) || this.entries.has(id)) {
       return;
     }
-    const { enabled, version } = saved;
+    const { version } = saved;
+    const enabled = saved.enabled && !paused;
     const manifest = saved.manifest ?? { id, name: id, version, description: 'Saved plugin', category: 'source', permissions: [] };
     const entry: ManagedPluginEntry = {
       record: { manifest, status: enabled ? 'installed' : 'disabled', enabled },
-      wanted: enabled,
+      wanted: saved.enabled,
       restored: true,
     };
     this.entries.set(id, entry);

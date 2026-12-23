@@ -221,6 +221,48 @@ test('the player is displayed and usable while plugins start, and one of them ne
   assert.equal((await savedRegistry(page)).broken.error, undefined);
 });
 
+test('a plugin that freezes the page at every start can still be removed', async t => {
+  const { page: first } = await harness.open(t);
+  await importAndWait(first, 'good');
+  await importAndWait(first, 'frozen', { activate: `if (localStorage.getItem('armed')) for (;;);` });
+  await first.evaluate(() => localStorage.setItem('armed', '1'));
+  const context = first.context();
+  const url = first.url();
+  await first.close();
+  const start = async () => {
+    const page = await context.newPage();
+    await page.goto(url);
+    return page;
+  };
+
+  for (let i = 0; i < 2; i += 1) {
+    const page = await start();
+    const answer = await Promise.race([page.waitForTimeout(1500).then(() => page.evaluate(() => 'alive')), pause(3500)]);
+    assert.equal(answer, undefined, 'the page was expected to freeze');
+    await page.close();
+  }
+
+  const page = await start();
+  await toast(page, 'The player froze');
+  assert.equal((await waitForPlugin(page, 'good', 'disabled')).lastError, undefined);
+  await openStore(page);
+  await page.evaluate(async () => (await document.querySelector('mplay3r-app').getPluginHost()).uninstall('frozen'));
+
+  // The choice of the user was kept: the others start again.
+  await reload(page);
+  await waitForPlugin(page, 'good', 'active');
+  assert.deepEqual(Object.keys(await savedRegistry(page)), ['good']);
+});
+
+test('closing the page early several times does not pause the plugins', async t => {
+  const { page } = await harness.open(t);
+  await importAndWait(page, 'good');
+  for (let i = 0; i < 4; i += 1) {
+    await reload(page);
+    await waitForPlugin(page, 'good', 'active');
+  }
+});
+
 test('uninstalling a plugin removes its saved code', async t => {
   const { page } = await harness.open(t);
   await importAndWait(page, 'gone');

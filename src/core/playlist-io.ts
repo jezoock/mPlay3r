@@ -1,5 +1,5 @@
 import { getFileExtension, isAudioFilename, isPlaylistFilename } from './format';
-import { splitArtistTitle } from './internal';
+import { safeFetcher, splitArtistTitle } from './internal';
 import { parseFilenameMetadata } from './metadata';
 import { normalizeTrackInput } from './playlist-store';
 import type { Track, TrackInput } from './types';
@@ -178,7 +178,7 @@ export async function resolveTracksInput(input: TrackInput[] | string, fetcher?:
 
   if (isPlaylistFilename(trimmed)) {
     try {
-      const response = fetcher && fetcher !== globalThis.fetch ? await fetcher(trimmed) : await globalThis.fetch(trimmed);
+      const response = await safeFetcher(fetcher)(trimmed);
       if (!response.ok) {
         return { tracks: [], error: 'fetch-failed' };
       }

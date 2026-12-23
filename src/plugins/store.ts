@@ -1,3 +1,4 @@
+import { safeFetcher } from '../core/internal';
 import type { InstallPluginOptions, PluginHost } from './host';
 import { PluginIntegrityError, verifySha256 } from './integrity';
 import {
@@ -66,9 +67,7 @@ export class PluginStore {
   constructor(options: PluginStoreOptions) {
     this.coreVersion = options.coreVersion;
     this.storageBackend = options.storageBackend ?? createDefaultPluginStorage();
-    const customFetcher = options.fetcher;
-    this.fetcher = (input, init) =>
-      customFetcher && customFetcher !== globalThis.fetch ? customFetcher(input, init) : globalThis.fetch(input, init);
+    this.fetcher = safeFetcher(options.fetcher);
     this.moduleLoader = options.moduleLoader ?? loadFromBytes;
     this.timeoutMs = options.timeoutMs ?? REGISTRY_TIMEOUT_MS;
     this.registryUrls =

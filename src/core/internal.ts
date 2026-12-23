@@ -18,3 +18,13 @@ export function splitArtistTitle(text: string): { artist: string; title: string 
   const title = match[2].trim();
   return artist && title ? { artist, title } : null;
 }
+
+/**
+ * Returns the fetch to call: the custom one when it is set and is not `globalThis.fetch`, the global one otherwise.
+ * The comparison runs at call time, so a `fetch` replaced later is honoured.
+ * The global fetch is always called as `globalThis.fetch(...)`, never through a detached reference:
+ * in browsers a detached `fetch` throws "Illegal invocation".
+ */
+export function safeFetcher(custom?: typeof fetch): typeof fetch {
+  return (...args: Parameters<typeof fetch>) => (custom && custom !== globalThis.fetch ? custom(...args) : globalThis.fetch(...args));
+}

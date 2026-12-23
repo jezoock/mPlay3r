@@ -159,6 +159,32 @@ test('after a single visit the player and the store work without a network', asy
   await openStoreWithoutNetwork(page);
 });
 
+test('without a network, a plugin can be installed from a file and starts again after a reload', async t => {
+  const server = await startServer();
+  t.after(() => server.close());
+  const { page } = await harness.open(t, { server, serviceWorker: true });
+  await waitForServiceWorker(page);
+
+  server.setOffline(true);
+  await page.reload();
+  await waitForPlayer(page);
+  await openStoreWithoutNetwork(page);
+  const manifest = { id: 'offline', name: 'Offline', version: '1.0.0', description: 'Test', category: 'dsp', permissions: [] };
+  await page.locator('mp-store input[type="file"]').setInputFiles({
+    name: 'offline.js',
+    mimeType: 'text/javascript',
+    buffer: Buffer.from(`export default { manifest: ${JSON.stringify(manifest)}, activate() { window.__started = true; } };`),
+  });
+  const started = () => page.evaluate(() => window.__started === true);
+  await waitFor(started, { message: 'the plugin did not start' });
+  const saved = () => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('mplay3r.plugins.v1.registry') ?? '{}').offline?.sha256));
+  await waitFor(saved, { message: 'the plugin was not saved' });
+
+  await page.reload();
+  await waitForPlayer(page);
+  await waitFor(started, { message: 'the plugin did not start again' });
+});
+
 test('published in a subfolder, it works offline and leaves the other caches of the origin alone', async t => {
   const { server } = await publishSite(t);
   const { page } = await harness.open(t, {

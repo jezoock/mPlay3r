@@ -1,6 +1,12 @@
 import type { InstallPluginOptions, PluginHost } from './host';
 import { PluginIntegrityError, verifySha256 } from './integrity';
-import { DEFAULT_PLUGIN_REGISTRY_URL, isAllowedRemoteUrl, parseRegistryDocument, resolveRegistryEntryUrl } from './registry';
+import {
+  DEFAULT_PLUGIN_REGISTRY_URL,
+  formatByteSize,
+  isAllowedRemoteUrl,
+  parseRegistryDocument,
+  resolveRegistryEntryUrl,
+} from './registry';
 import type { StoreCatalogItem } from './registry';
 import { createDefaultPluginStorage } from './storage';
 import type { PluginStorageBackend } from './storage';
@@ -10,6 +16,8 @@ import { compareSemver, isCoreVersionCompatible, validatePluginManifest } from '
 
 const STORE_REGISTRIES_KEY = 'store.registries';
 const REGISTRY_TIMEOUT_MS = 8000;
+/** Same as the limit of the unpacked content in `local-archive`, which is only loaded to read an archive. */
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
 
 export type PluginModuleLoader = (sourceBytes: Uint8Array, manifestHint?: PluginManifest) => Promise<MPlay3rPlugin>;
 
@@ -247,9 +255,15 @@ export class PluginStore {
 
   /** Imports a local `.zip` package (`manifest.json` + bundle) or standalone `.js`/`.mjs` plugin file. */
   async installFromLocalFile(
-    file: { name: string; arrayBuffer(): Promise<ArrayBuffer> },
+    file: { name: string; size?: number; arrayBuffer(): Promise<ArrayBuffer> },
     host: PluginHost,
   ): Promise<InstalledPluginRecord> {
+    // Refused on its size alone: reading it would load all of it in memory.
+    if (file.size !== undefined && file.size > MAX_IMPORT_BYTES) {
+      throw new Error(
+        `"${file.name}" is too large (${formatByteSize(file.size)}): plugin files are limited to ${MAX_IMPORT_BYTES / 1024 / 1024} MB.`,
+      );
+    }
     const rawBuffer = await file.arrayBuffer();
     const lowerName = file.name.toLowerCase();
 

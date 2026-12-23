@@ -766,4 +766,22 @@ describe('PluginStore catalog loading and local import limits', () => {
     assert.equal(failed.errors[0].message, 'offline');
     assert.equal(failed.answered, 0);
   });
+
+  it('refuses a file which is too large before reading it', async () => {
+    const store = storeOf(['one'], async () => reply());
+    const host = {} as PluginHost;
+    for (const name of ['big.zip', 'big.js', 'big.mjs']) {
+      let read = false;
+      const file = {
+        name,
+        size: 20 * 1024 * 1024 + 1,
+        arrayBuffer: async () => {
+          read = true;
+          return new ArrayBuffer(0);
+        },
+      };
+      await assert.rejects(() => store.installFromLocalFile(file, host), /too large.*20 MB/);
+      assert.equal(read, false, name);
+    }
+  });
 });

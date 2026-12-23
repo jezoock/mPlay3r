@@ -274,13 +274,9 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
       permissions: string[];
     };
     assert.deepEqual(cap.windows, ['main']);
-    assert.ok(cap.permissions.includes('core:default'));
-    assert.ok(cap.permissions.includes('core:window:allow-start-dragging'));
-    assert.ok(cap.permissions.includes('core:window:allow-minimize'));
-    assert.ok(cap.permissions.includes('core:window:allow-close'));
-    assert.ok(cap.permissions.includes('core:window:allow-set-size'));
-    assert.ok(cap.permissions.includes('core:window:allow-set-always-on-top'));
-    assert.ok(cap.permissions.includes('dialog:default'));
+    // Any plugin of the page has these permissions too. Windows and files go through the commands of the application, which
+    // need none; Tauri itself starts the drag of `data-tauri-drag-region`.
+    assert.deepEqual(cap.permissions, ['core:default', 'core:window:allow-start-dragging']);
 
     const cargoToml = fs.readFileSync(path.join(tauriDir, 'Cargo.toml'), 'utf8');
     assert.match(cargoToml, /macos-private-api/, 'Cargo.toml must enable macos-private-api for transparent macOS windows');

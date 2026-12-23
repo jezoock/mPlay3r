@@ -379,6 +379,36 @@ describe('AudioEngine states and errors', () => {
     assert.equal(engine.getStatus(), 'paused');
   });
 
+  it('is playing again after a seek once the position moves, even without a playing event', async () => {
+    const { engine, audioEl, plays } = createControlledEngine();
+    const audio = audioEl as typeof audioEl & { currentTime: number; paused?: boolean; seeking?: boolean };
+    const playing = engine.play('blob:1');
+    plays[0].resolve();
+    await playing;
+    const update = (currentTime: number) => {
+      audio.currentTime = currentTime;
+      audio.emit('timeupdate');
+      return engine.getStatus();
+    };
+
+    // The events WebKitGTK sends: `playing` never comes.
+    engine.seek(20);
+    audio.seeking = true;
+    audio.emit('waiting');
+    assert.equal(update(20), 'loading');
+    audio.seeking = false;
+    assert.equal(update(20.9), 'loading');
+    assert.equal(update(20.9), 'loading');
+    assert.equal(update(21.2), 'playing');
+
+    // Real buffering, then a pause: the position alone must not restart anything.
+    audio.emit('waiting');
+    assert.equal(update(21.2), 'loading');
+    engine.pause();
+    audio.paused = true;
+    assert.equal(update(21.4), 'paused');
+  });
+
   it('ignores playing and pause events that are already out of date', async () => {
     const { engine, audioEl, plays } = createControlledEngine();
     const audio = audioEl as typeof audioEl & { paused?: boolean };

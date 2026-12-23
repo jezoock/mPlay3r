@@ -72,6 +72,8 @@ export class AudioEngine {
   private playRequestId = 0;
   /** Whether playback is wanted, i.e. `play()` was called and neither pause, stop, a new source nor an error followed. */
   private playRequested = false;
+  /** Position of the last `timeupdate` received while waiting for data. */
+  private waitingPosition?: number;
   /** Set when a failed `play()` already reported the media error, whose `error` event is still to come. */
   private mediaErrorReported = false;
   private destroyed = false;
@@ -231,6 +233,7 @@ export class AudioEngine {
   seek(seconds: number): number {
     const duration = this.getDuration();
     const target = duration > 0 ? clamp(seconds, 0, duration) : Math.max(0, seconds);
+    this.waitingPosition = undefined;
     try {
       this.audio.currentTime = target;
     } catch {
@@ -511,6 +514,18 @@ export class AudioEngine {
     this.callbacks.onError?.(message);
   }
 
+  /** After a seek, WebKitGTK plays again without a `playing` event: only the position tells that the wait is over. */
+  private detectResumedPlayback(): void {
+    if (this.status !== 'loading' || !this.playRequested || this.audio.paused || this.audio.seeking) {
+      return;
+    }
+    const position = this.getCurrentTime();
+    if (this.waitingPosition !== undefined && position > this.waitingPosition) {
+      this.setStatus('playing');
+    }
+    this.waitingPosition = position;
+  }
+
   private listen(type: string, listener: () => void): void {
     this.audio.addEventListener(type, listener);
     this.audioListeners.push([type, listener]);
@@ -529,6 +544,7 @@ export class AudioEngine {
       }
     });
     this.listen('waiting', () => {
+      this.waitingPosition = undefined;
       if (this.status === 'playing' || this.playRequested) {
         this.setStatus('loading');
       }
@@ -545,6 +561,7 @@ export class AudioEngine {
       }
     });
     this.listen('timeupdate', () => {
+      this.detectResumedPlayback();
       this.callbacks.onTimeUpdate?.({
         currentTime: this.getCurrentTime(),
         duration: this.getDuration(),

@@ -1,3 +1,4 @@
+import { MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE } from './audio-engine';
 import { DEFAULT_EQUALIZER_STATE, DEFAULT_PALETTE, EQ_FREQUENCIES, EQ_MAX_DB, EQ_MIN_DB, isValidPalette, STORAGE_KEY } from './constants';
 import { clamp } from './format';
 import type { PersistedState, RepeatMode } from './types';
@@ -72,7 +73,7 @@ export function sanitizePersistedState(raw: unknown): PersistedState {
     balance: typeof input.balance === 'number' ? clamp(input.balance, -1, 1) : defaults.balance,
     playbackRate:
       typeof input.playbackRate === 'number' && Number.isFinite(input.playbackRate)
-        ? Math.round(clamp(input.playbackRate, 0.5, 2) * 100) / 100
+        ? Math.round(clamp(input.playbackRate, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE) * 100) / 100
         : defaults.playbackRate,
     shuffle: typeof input.shuffle === 'boolean' ? input.shuffle : defaults.shuffle,
     repeat: VALID_REPEATS.includes(input.repeat as RepeatMode) ? (input.repeat as RepeatMode) : defaults.repeat,

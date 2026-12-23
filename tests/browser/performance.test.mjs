@@ -129,23 +129,19 @@ test('playing refreshes only the position, in one frame for each update', async 
   assert.equal(counts.refreshes['Stereo balance'], 0);
 });
 
-test('rows out of view are skipped by the browser, but still found', async t => {
+test('the list is isolated from the rest of the player, and all of its rows are read by screen readers', async t => {
   const { page } = await harness.open(t);
   await callPlayer(page, 'addTracks', [manyTracks()]);
   await page.locator('mplay3r-app .mp-track').nth(39).waitFor({ state: 'attached' });
+  assert.equal(await page.locator('mplay3r-app .mp-playlist__body').evaluate(body => getComputedStyle(body).contain), 'layout paint');
 
-  const drawn = () =>
-    page
-      .locator('mplay3r-app .mp-track__title')
-      .evaluateAll(titles => titles.filter(title => title.checkVisibility({ contentVisibilityAuto: true })).length);
-  await waitFor(async () => (await drawn()) < 30, { message: 'every row is drawn' });
-  assert.ok((await drawn()) > 0);
-
-  // The search of the browser, and the tree given to screen readers.
+  // The tree the browser gives them: Playwright's own roles would not tell what the browser leaves out.
+  const session = await page.context().newCDPSession(page);
+  const { nodes } = await session.send('Accessibility.getFullAXTree');
+  const played = nodes.filter(node => !node.ignored && node.role.value === 'button' && node.name.value.startsWith('Play Band — Song'));
+  assert.equal(played.length, 40);
+  // The search of the browser.
   assert.equal(await page.evaluate(() => window.find('Song 37')), true);
-  const last = page.getByRole('listitem', { name: 'Band - Song 39' });
-  await last.focus();
-  await waitFor(() => last.evaluate(row => row.querySelector('.mp-track__title').checkVisibility({ contentVisibilityAuto: true })));
 });
 
 //#endregion

@@ -38,6 +38,9 @@
   &__body {
     max-height: 17.5rem;
     overflow-y: auto;
+    // What changes around the list (the time, 4 times a second) then leaves its rows out of the layout and the paint.
+    // Rather than `content-visibility: auto` on the rows, which hides the content of those out of view from screen readers.
+    contain: layout paint;
   }
 
   &__empty {
@@ -62,11 +65,6 @@
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
-
-  // The rows out of view are neither laid out nor painted; the search of the page and screen readers still find them.
-  // The size stands for a row with an artist, until it is first shown.
-  content-visibility: auto;
-  contain-intrinsic-size: auto 2.3125rem;
 
   > .--mp-track-main {
     display: flex;

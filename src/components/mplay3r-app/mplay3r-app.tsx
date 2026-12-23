@@ -1715,9 +1715,9 @@ export class MPlay3rApp {
   private showTime(el = this.transportEl): void {
     this.transportEl = el;
     if (el) {
-      el.currentTime = this.currentTime;
       el.duration = this.duration;
       el.buffered = this.buffered;
+      el.currentTime = this.currentTime;
     }
   }
 

@@ -1,4 +1,4 @@
-import { Component, Event, EventEmitter, h, Host, Prop, State } from '@stencil/core';
+import { Component, Event, EventEmitter, h, Host, Prop, State, Watch } from '@stencil/core';
 import { formatBalance, formatTime } from '../../core';
 import type { PlaybackStatus, RepeatMode, Track } from '../../core';
 
@@ -38,46 +38,57 @@ export class MpTransport {
   @State() isScrubbing = false;
   @State() scrubValue = 0;
 
-  private seekRangeEl?: RangeHostRef;
   private seekInputEl?: HTMLInputElement;
-  private volumeRangeEl?: RangeHostRef;
   private volumeInputEl?: HTMLInputElement;
-  private balanceRangeEl?: RangeHostRef;
   private balanceInputEl?: HTMLInputElement;
+  /** The value each `ds-range` was last told, by input: a new input (leaving the compact mode) is always told. */
+  private toldValues = new WeakMap<HTMLInputElement, string>();
 
   private seekFormatter = ({ value, max }: { value: number; max: number }) => `${formatTime(value)} / ${formatTime(max)}`;
   private volumeFormatter = ({ value }: { value: number }) => `${Math.round(value)}%`;
   private balanceFormatter = ({ value }: { value: number }) => formatBalance(value / 100);
 
-  componentDidRender() {
-    this.syncRangeControls();
+  /**
+   * Before the render rather than after it: the range and the transport are then drawn in the same frame, not in two.
+   */
+  @Watch('currentTime')
+  syncSeek() {
+    if (!this.isScrubbing) {
+      this.syncRange(this.seekInputEl, this.getSeekValue());
+    }
   }
 
-  private syncRangeControls() {
-    const displayedTime = this.isScrubbing ? this.scrubValue : this.currentTime;
-    if (this.seekInputEl && !this.isScrubbing) {
-      const nextVal = String(Math.min(displayedTime, this.duration || 0));
-      if (this.seekInputEl.value !== nextVal) {
-        this.seekInputEl.value = nextVal;
-      }
-      void this.seekRangeEl?.refresh?.();
-    }
+  componentDidRender() {
+    this.syncSeek();
+    this.syncRange(this.volumeInputEl, this.getVolumeValue());
+    this.syncRange(this.balanceInputEl, this.getBalanceValue());
+  }
 
-    if (this.volumeInputEl) {
-      const volPct = String(Math.round((this.muted ? 0 : this.volume) * 100));
-      if (this.volumeInputEl.value !== volPct) {
-        this.volumeInputEl.value = volPct;
-      }
-      void this.volumeRangeEl?.refresh?.();
+  /**
+   * Gives an input the value of the player, and has its `ds-range` read it again. The range follows by itself the user
+   * and the attributes (`max`, `disabled`…), but not a value set by a script: this one, or the one of `render()`.
+   */
+  private syncRange(input: HTMLInputElement | undefined, value: string) {
+    if (!input || (input.value === value && this.toldValues.get(input) === value)) {
+      return;
     }
+    input.value = value;
+    this.toldValues.set(input, value);
+    void (input.parentElement as RangeHostRef | null)?.refresh?.();
+  }
 
-    if (this.balanceInputEl) {
-      const balPct = String(Math.round(this.balance * 100));
-      if (this.balanceInputEl.value !== balPct) {
-        this.balanceInputEl.value = balPct;
-      }
-      void this.balanceRangeEl?.refresh?.();
-    }
+  /** On the step of the input (0.1 s), as the browser gives it back. */
+  private getSeekValue(): string {
+    const time = this.isScrubbing ? this.scrubValue : Math.min(this.currentTime, this.duration || 0);
+    return String(Math.round(time * 10) / 10);
+  }
+
+  private getVolumeValue(): string {
+    return String(Math.round((this.muted ? 0 : this.volume) * 100));
+  }
+
+  private getBalanceValue(): string {
+    return String(Math.round(this.balance * 100));
   }
 
   private handleSeekInput = (event: Event) => {
@@ -166,18 +177,13 @@ export class MpTransport {
 
         {/* Seek Progress Bar */}
         <div class="mp-transport__seek">
-          <ds-range
-            mods="seek"
-            buffer={maxDuration > 0 ? this.buffered : undefined}
-            formatter={this.seekFormatter}
-            ref={el => (this.seekRangeEl = el as unknown as RangeHostRef)}
-          >
+          <ds-range mods="seek" buffer={maxDuration > 0 ? this.buffered : undefined} formatter={this.seekFormatter}>
             <input
               type="range"
               min="0"
               max={String(maxDuration || 100)}
               step="0.1"
-              value={String(displayedTime)}
+              value={this.getSeekValue()}
               disabled={!this.track || maxDuration <= 0}
               aria-label="Playback position"
               ref={el => (this.seekInputEl = el as HTMLInputElement)}
@@ -271,18 +277,13 @@ export class MpTransport {
               >
                 <ds-icon type={this.getVolumeIcon()} />
               </ds-trigger>
-              <ds-range
-                class="mp-transport__volume-range"
-                mods="compact"
-                formatter={this.volumeFormatter}
-                ref={el => (this.volumeRangeEl = el as unknown as RangeHostRef)}
-              >
+              <ds-range class="mp-transport__volume-range" mods="compact" formatter={this.volumeFormatter}>
                 <input
                   type="range"
                   min="0"
                   max="100"
                   step="1"
-                  value={String(Math.round((this.muted ? 0 : this.volume) * 100))}
+                  value={this.getVolumeValue()}
                   aria-label="Volume"
                   ref={el => (this.volumeInputEl = el as HTMLInputElement)}
                   onInput={this.handleVolumeInput}
@@ -300,18 +301,13 @@ export class MpTransport {
                 >
                   BAL
                 </ds-trigger>
-                <ds-range
-                  class="mp-transport__balance-range"
-                  mods="compact,center"
-                  formatter={this.balanceFormatter}
-                  ref={el => (this.balanceRangeEl = el as unknown as RangeHostRef)}
-                >
+                <ds-range class="mp-transport__balance-range" mods="compact,center" formatter={this.balanceFormatter}>
                   <input
                     type="range"
                     min="-100"
                     max="100"
                     step="1"
-                    value={String(Math.round(this.balance * 100))}
+                    value={this.getBalanceValue()}
                     aria-label="Stereo balance"
                     ref={el => (this.balanceInputEl = el as HTMLInputElement)}
                     onInput={this.handleBalanceInput}

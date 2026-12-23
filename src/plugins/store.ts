@@ -9,6 +9,7 @@ import type { InstalledPluginRecord, MPlay3rPlugin, PluginManifest } from './typ
 import { compareSemver, isCoreVersionCompatible, validatePluginManifest } from './validation';
 
 const STORE_REGISTRIES_KEY = 'store.registries';
+const REGISTRY_TIMEOUT_MS = 8000;
 
 export type PluginModuleLoader = (sourceBytes: Uint8Array, manifestHint?: PluginManifest) => Promise<MPlay3rPlugin>;
 
@@ -18,12 +19,18 @@ export interface PluginStoreOptions {
   storageBackend?: PluginStorageBackend;
   fetcher?: typeof fetch;
   moduleLoader?: PluginModuleLoader;
+  /** Longest wait for the answer of a registry, body included. */
+  timeoutMs?: number;
 }
 
 export interface CatalogRefreshResult {
   items: StoreCatalogItem[];
   errors: Array<{ url: string; message: string }>;
+  /** Number of registries which gave a readable catalog. */
+  answered?: number;
 }
+
+type CatalogEntry = Pick<StoreCatalogItem, 'manifest' | 'registryUrl' | 'registryName' | 'resolvedEntryUrl'>;
 
 /** Default loader, in the file of the saved plugins: it is only needed once a plugin is installed. */
 const loadFromBytes: PluginModuleLoader = async bytes => (await import('./bundle-cache')).loadPluginModule(bytes);
@@ -40,9 +47,11 @@ export class PluginStore {
   private readonly storageBackend: PluginStorageBackend;
   private readonly fetcher: typeof fetch;
   private readonly moduleLoader: PluginModuleLoader;
+  private readonly timeoutMs: number;
   private registryUrls: string[];
-  private registriesLoaded = false;
-  private cachedEntries: Array<{ manifest: PluginManifest; registryUrl: string; registryName: string; resolvedEntryUrl: string }> = [];
+  /** Last readable catalog of each registry, with the rank of its request. */
+  private readonly catalogs = new Map<string, { request: number; entries: CatalogEntry[] }>();
+  private requests = 0;
 
   constructor(options: PluginStoreOptions) {
     this.coreVersion = options.coreVersion;
@@ -51,6 +60,7 @@ export class PluginStore {
     this.fetcher = (input, init) =>
       customFetcher && customFetcher !== globalThis.fetch ? customFetcher(input, init) : globalThis.fetch(input, init);
     this.moduleLoader = options.moduleLoader ?? loadFromBytes;
+    this.timeoutMs = options.timeoutMs ?? REGISTRY_TIMEOUT_MS;
     this.registryUrls =
       options.initialRegistries && options.initialRegistries.length > 0
         ? Array.from(new Set(options.initialRegistries.filter(isAllowedRemoteUrl)))
@@ -58,12 +68,12 @@ export class PluginStore {
   }
 
   async getRegistryUrls(): Promise<string[]> {
-    await this.ensureRegistriesLoaded();
+    await this.loadRegistryUrls();
     return [...this.registryUrls];
   }
 
   async addRegistryUrl(rawUrl: string): Promise<string[]> {
-    await this.ensureRegistriesLoaded();
+    await this.loadRegistryUrls();
     const trimmed = rawUrl.trim();
     if (!isAllowedRemoteUrl(trimmed)) {
       throw new Error('Registry URL must use https:// (or http://localhost for local development).');
@@ -76,68 +86,99 @@ export class PluginStore {
   }
 
   async removeRegistryUrl(rawUrl: string): Promise<string[]> {
-    await this.ensureRegistriesLoaded();
+    await this.loadRegistryUrls();
     this.registryUrls = this.registryUrls.filter(url => url !== rawUrl);
     await this.persistRegistryUrls();
     return [...this.registryUrls];
   }
 
-  /** Fetches and validates all configured JSON registries, deduplicating by plugin id (first registry wins). */
-  async refreshCatalog(installedPlugins: readonly InstalledPluginRecord[] = []): Promise<CatalogRefreshResult> {
-    await this.ensureRegistriesLoaded();
-    const errors: Array<{ url: string; message: string }> = [];
-    const merged: typeof this.cachedEntries = [];
-    const seen = new Set<string>();
-
-    for (const url of this.registryUrls) {
-      try {
-        const response = await this.fetcher(url);
-        if (!response.ok) {
-          errors.push({ url, message: `HTTP ${response.status}` });
-          continue;
-        }
-        const json = (await response.json()) as unknown;
-        const parsed = parseRegistryDocument(json, url);
-        if (!parsed.valid || !parsed.registry) {
-          errors.push({ url, message: parsed.errors.join('; ') });
-          continue;
-        }
-        for (const warning of parsed.errors) {
-          errors.push({ url, message: warning });
-        }
-        for (const manifest of parsed.registry.plugins) {
-          if (seen.has(manifest.id)) {
-            continue;
-          }
-          const resolvedEntryUrl = resolveRegistryEntryUrl(manifest.entry || '', url);
-          if (!resolvedEntryUrl) {
-            continue;
-          }
-          seen.add(manifest.id);
-          merged.push({
-            manifest,
-            registryUrl: url,
-            registryName: parsed.registry.name,
-            resolvedEntryUrl,
-          });
-        }
-      } catch (error) {
-        errors.push({ url, message: error instanceof Error ? error.message : String(error) });
-      }
-    }
-
-    this.cachedEntries = merged;
-    return {
+  /**
+   * Fetches and validates all configured JSON registries at once, deduplicating by plugin id (the first registry of the
+   * list wins, whatever the order of the answers). `onProgress` receives the catalog at the start and after each answer.
+   * A registry which fails keeps the plugins of its last answer.
+   */
+  async refreshCatalog(
+    installedPlugins: readonly InstalledPluginRecord[] = [],
+    onProgress?: (result: CatalogRefreshResult) => void,
+  ): Promise<CatalogRefreshResult> {
+    await this.loadRegistryUrls();
+    const urls = [...this.registryUrls];
+    const failures: CatalogRefreshResult['errors'][] = urls.map(() => []);
+    let answered = 0;
+    const result = (): CatalogRefreshResult => ({
       items: this.buildCatalogItems(installedPlugins),
-      errors,
+      errors: failures.flat(),
+      answered,
+    });
+
+    onProgress?.(result());
+    await Promise.all(
+      urls.map(async (url, index) => {
+        const request = ++this.requests;
+        try {
+          const parsed = parseRegistryDocument(await this.fetchRegistry(url), url);
+          if (!parsed.valid || !parsed.registry) {
+            throw new Error(parsed.errors.join('; '));
+          }
+          answered += 1;
+          failures[index] = parsed.errors.map(message => ({ url, message }));
+          // An older request answering late must not replace a newer catalog.
+          if (request > (this.catalogs.get(url)?.request ?? 0)) {
+            const registryName = parsed.registry.name;
+            const entries = parsed.registry.plugins.flatMap(manifest => {
+              const resolvedEntryUrl = resolveRegistryEntryUrl(manifest.entry || '', url);
+              return resolvedEntryUrl ? [{ manifest, registryUrl: url, registryName, resolvedEntryUrl }] : [];
+            });
+            this.catalogs.set(url, { request, entries });
+          }
+        } catch (error) {
+          failures[index] = [{ url, message: error instanceof Error ? error.message : String(error) }];
+        }
+        onProgress?.(result());
+      }),
+    );
+    return result();
+  }
+
+  /** The JSON of a registry. The request is aborted if the whole answer does not arrive in time. */
+  private async fetchRegistry(url: string): Promise<unknown> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`No answer after ${this.timeoutMs / 1000} s`));
+        controller.abort();
+      }, this.timeoutMs);
+    });
+    const request = async () => {
+      const response = await this.fetcher(url, { signal: controller.signal });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      return (await response.json()) as unknown;
     };
+    try {
+      // The race also covers a fetcher which ignores the signal.
+      return await Promise.race([deadline, request()]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Returns the current catalog enriched with install / active / update status from `PluginHost`. */
   buildCatalogItems(installedPlugins: readonly InstalledPluginRecord[] = []): StoreCatalogItem[] {
     const installedById = new Map(installedPlugins.map(rec => [rec.manifest.id, rec]));
 
-    return this.cachedEntries.map(entry => {
+    const merged = new Map<string, CatalogEntry>();
+    for (const url of this.registryUrls) {
+      for (const entry of this.catalogs.get(url)?.entries ?? []) {
+        if (!merged.has(entry.manifest.id)) {
+          merged.set(entry.manifest.id, entry);
+        }
+      }
+    }
+
+    return Array.from(merged.values(), entry => {
       const installed = installedById.get(entry.manifest.id);
       const compatible = isCoreVersionCompatible(entry.manifest.minCoreVersion, this.coreVersion);
       const updateAvailable = Boolean(installed && compareSemver(entry.manifest.version, installed.manifest.version) > 0);
@@ -150,10 +191,7 @@ export class PluginStore {
         : 'available';
 
       return {
-        manifest: entry.manifest,
-        registryUrl: entry.registryUrl,
-        registryName: entry.registryName,
-        resolvedEntryUrl: entry.resolvedEntryUrl,
+        ...entry,
         compatible,
         installedVersion: installed?.manifest.version,
         updateAvailable,
@@ -253,11 +291,8 @@ export class PluginStore {
     return host.install(loaded, { replace: true, source, ...(host.getPlugin(id) ? {} : { enable: true }) });
   }
 
-  private async ensureRegistriesLoaded(): Promise<void> {
-    if (this.registriesLoaded) {
-      return;
-    }
-    this.registriesLoaded = true;
+  /** Read each time: another player of the page may have changed the saved list. */
+  private async loadRegistryUrls(): Promise<void> {
     try {
       const raw = await this.storageBackend.getItem(STORE_REGISTRIES_KEY);
       if (!raw) {
@@ -271,7 +306,7 @@ export class PluginStore {
         }
       }
     } catch {
-      // Fall back to default registries on corrupted JSON.
+      // Keep the current list on corrupted JSON.
     }
   }
 

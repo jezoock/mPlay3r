@@ -667,3 +667,103 @@ describe('PR #8 Integrated Plugin Store & SHA-256 Registry', () => {
     });
   });
 });
+
+describe('PluginStore catalog loading and local import limits', () => {
+  const urlOf = (name: string) => `https://${name}.example/registry.json`;
+  const manifestOf = (id: string, name: string): PluginManifest => ({
+    id,
+    name,
+    version: '1.0.0',
+    description: 'Test',
+    category: 'dsp',
+    permissions: [],
+    entry: 'index.js',
+    sha256: '0'.repeat(64),
+  });
+  const reply = (...plugins: PluginManifest[]) =>
+    ({ ok: true, status: 200, json: async () => ({ schemaVersion: 1, name: 'Test', plugins }) }) as unknown as Response;
+  const gate = () => {
+    let open!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => (open = resolve));
+    return { open, response };
+  };
+  const storeOf = (names: string[], fetcher: (url: string, init?: RequestInit) => Promise<Response>, timeoutMs?: number) =>
+    new PluginStore({
+      coreVersion: '0.1.0',
+      storageBackend: createMemoryPluginStorage(),
+      initialRegistries: names.map(urlOf),
+      fetcher: fetcher as typeof fetch,
+      timeoutMs,
+    });
+  const titles = (items: Array<{ manifest: PluginManifest }>) => items.map(item => item.manifest.name);
+
+  it('asks every registry at once, shows partial results and lets the first registry win', { timeout: 2000 }, async () => {
+    const first = gate();
+    const second = gate();
+    const asked: string[] = [];
+    const store = storeOf(['one', 'two'], url => {
+      asked.push(url);
+      return url === urlOf('one') ? first.response : second.response;
+    });
+    const seen: string[][] = [];
+    const done = store.refreshCatalog([], partial => seen.push(titles(partial.items)));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(asked, [urlOf('one'), urlOf('two')]);
+
+    second.open(reply(manifestOf('shared', 'From two'), manifestOf('other', 'Other')));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(seen.at(-1), ['From two', 'Other']);
+
+    first.open(reply(manifestOf('shared', 'From one')));
+    assert.deepEqual(titles((await done).items), ['From one', 'Other']);
+  });
+
+  it('gives up on a silent registry and on a silent body, and aborts the request', { timeout: 2000 }, async () => {
+    const signals: AbortSignal[] = [];
+    const store = storeOf(
+      ['mute', 'headers', 'good'],
+      async (url, init) => {
+        if (url === urlOf('good')) {
+          return reply(manifestOf('good', 'Good'));
+        }
+        signals.push(init!.signal!);
+        return url === urlOf('mute')
+          ? new Promise<Response>(() => {})
+          : ({ ok: true, status: 200, json: () => new Promise(() => {}) } as unknown as Response);
+      },
+      30,
+    );
+    const { items, errors } = await store.refreshCatalog();
+    assert.deepEqual(titles(items), ['Good']);
+    assert.deepEqual(
+      errors.map(error => error.url),
+      [urlOf('mute'), urlOf('headers')],
+    );
+    assert.match(errors[0].message, /No answer/);
+    assert.ok(signals.length === 2 && signals.every(signal => signal.aborted));
+  });
+
+  it('keeps the last entries of a registry which fails, and never lets an older answer win', { timeout: 2000 }, async () => {
+    const slow = gate();
+    const answers = [
+      Promise.resolve(reply(manifestOf('aa', 'Old'))),
+      slow.response,
+      Promise.resolve(reply(manifestOf('aa', 'New'))),
+      Promise.reject(new Error('offline')),
+    ];
+    answers[3].catch(() => {});
+    const store = storeOf(['one'], () => answers.shift()!);
+    await store.refreshCatalog();
+    const stale = store.refreshCatalog();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await store.refreshCatalog();
+    slow.open(reply(manifestOf('aa', 'Stale')));
+    await stale;
+    assert.deepEqual(titles(store.buildCatalogItems()), ['New']);
+
+    const failed = await store.refreshCatalog();
+    assert.deepEqual(titles(failed.items), ['New']);
+    assert.equal(failed.errors[0].message, 'offline');
+    assert.equal(failed.answered, 0);
+  });
+});

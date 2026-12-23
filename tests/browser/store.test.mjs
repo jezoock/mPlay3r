@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { callPlayer, setupHarness, waitFor } from './helpers.mjs';
+import { acceptPlugin, callPlayer, setupHarness, waitFor } from './helpers.mjs';
 
 const harness = setupHarness();
 
@@ -199,6 +199,7 @@ test('the reason of a failure is shown when importing and in both kinds of cards
   await page
     .locator('mp-store input[type="file"]')
     .setInputFiles({ name: 'broken.js', mimeType: 'text/javascript', buffer: Buffer.from(brokenSource) });
+  await acceptPlugin(page);
 
   const toast = page.locator('mplay3r-app .ds-toaster__message', { hasText: 'Imported "Broken plugin"' }).first();
   await toast.waitFor({ state: 'attached', timeout: 3000 });

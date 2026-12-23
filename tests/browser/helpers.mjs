@@ -418,6 +418,19 @@ export function callPlayer(page, method, args = [], selector = 'mplay3r-app') {
 }
 
 /**
+ * Accepts the plugin the Store asks about, once its window is open, without the short delay which protects the user from
+ * a double click. The window itself is tested in `consent.test.mjs`.
+ * Usage, after choosing a file or clicking "Install": `await acceptPlugin(page);`
+ */
+export async function acceptPlugin(page) {
+  const button = page.locator('dialog.mp-store__consent .mp-store__actions button').last();
+  await button.evaluate(element => {
+    element.disabled = false;
+    element.click();
+  });
+}
+
+/**
  * Polls `check` (sync or async, in Node) until it returns a truthy value, which is returned.
  * Usage: `await waitFor(() => server.requests.some(r => r.path === '/wav/a.wav'), { message: 'not fetched' });`
  */

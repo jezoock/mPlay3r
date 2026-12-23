@@ -6,7 +6,16 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { writeServiceWorker } from '../../scripts/build-sw.mjs';
-import { callPlayer, setupHarness, startServer, waitFor, waitForPlayer, waitForServiceWorker, waitForState } from './helpers.mjs';
+import {
+  acceptPlugin,
+  callPlayer,
+  setupHarness,
+  startServer,
+  waitFor,
+  waitForPlayer,
+  waitForServiceWorker,
+  waitForState,
+} from './helpers.mjs';
 
 const harness = setupHarness();
 const WWW_DIR = fileURLToPath(new URL('../../www', import.meta.url));
@@ -175,6 +184,7 @@ test('without a network, a plugin can be installed from a file and starts again 
     mimeType: 'text/javascript',
     buffer: Buffer.from(`export default { manifest: ${JSON.stringify(manifest)}, activate() { window.__started = true; } };`),
   });
+  await acceptPlugin(page);
   const started = () => page.evaluate(() => window.__started === true);
   await waitFor(started, { message: 'the plugin did not start' });
   const saved = () => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('mplay3r.plugins.v1.registry') ?? '{}').offline?.sha256));

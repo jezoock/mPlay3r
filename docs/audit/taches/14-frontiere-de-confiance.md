@@ -19,7 +19,7 @@ Issus de la lecture du code.
 - **S2.** Un plugin est un module importé dans la page. Il peut utiliser `window`, `fetch`, le DOM et `__TAURI_INTERNALS__.invoke` sans passer par le contexte à permissions. README, ROADMAP et commentaires parlent pourtant de « sandbox ».
 - **S3.** `resolve_audio_paths` (`lib.rs:152`) ajoute à la liste blanche tout chemin audio reçu du JavaScript. `write_audio_tags` peut ensuite modifier ces fichiers. `start_lan_share_server` (`lib.rs:212`) partage n'importe quel dossier.
 - **S4.** Les permissions ne s'affichent que dans les détails dépliables, et l'installation active le plugin aussitôt.
-- `getState()` donne à tout plugin les chemins des fichiers, sans permission.
+- `getState()` donne à tout plugin les chemins des fichiers, sans permission. Sous Linux, il donne aussi le jeton du serveur local (`src` des pistes, tâche 17), qui permet de lire tout fichier déjà autorisé pendant ce lancement.
 - La permission `local-server` et le champ `runtime` du manifeste sont validés mais jamais appliqués.
 - `dialog:default` et des entrées `core:window:*` sont peut-être inutiles, l'application passant par ses propres commandes Rust.
 

@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - **Playback status**: skipping quickly or pausing while loading no longer shows an error, a track added without playing no longer stays in `loading`, an invalid source is reported once, a refused autoplay is reported, and non-finite volume, balance or equalizer values are ignored.
-- **Desktop on Linux**: local files can be played. They are served by a loopback-only server that requires a random token renewed at each launch, because WebKitGTK cannot play `mplay3r://` addresses.
+- **Desktop on Linux**: local files can be played. They are served by a loopback-only server that requires a random token renewed at each launch, because WebKitGTK cannot play `mplay3r://` addresses. Long tracks streamed from a LAN library keep their full duration and can be seeked, and the play button stays right after a seek.
 - **Moving or removing the player**: moving `<mplay3r-app>` elsewhere in the page no longer empties its playlist or stops its playback. A removed player saves its state, releases everything (media keys included) and works again when put back.
 - **Keyboard shortcuts**: a key already used by a control or by the page is ignored, and several players no longer react to the same key.
 - **Import errors**: unreadable or missing files and failed native dialogs are reported. A slow desktop start no longer replaces the saved playlist with an empty one.

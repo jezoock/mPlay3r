@@ -100,15 +100,9 @@ export async function savePluginBundle(
   });
 }
 
-/** Removes the registry entry and the saved code of a plugin. */
-export function removePluginBundle(storage: PluginStorageBackend, bundles: PluginBundleBackend, id: string): Promise<void> {
-  return lockPluginStorage(async () => {
-    const registry = await loadPluginRegistry(storage);
-    delete registry[id];
-    await savePluginRegistry(storage, registry);
-    // Code without a registry entry never runs, and the next installation of the plugin clears it.
-    await bundles.remove(id).catch(() => undefined);
-  });
+/** Removes the saved code of a plugin, but the version the registry names: another tab may have installed it again. */
+export function prunePluginBundles(storage: PluginStorageBackend, bundles: PluginBundleBackend, id: string): Promise<void> {
+  return lockPluginStorage(async () => bundles.remove(id, (await loadPluginRegistry(storage))[id]?.sha256));
 }
 
 /** Reads the saved code of a plugin and loads it, only if its digest is the one recorded at installation. */

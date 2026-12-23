@@ -227,10 +227,10 @@ export class PluginHost {
       if (entry.record.status !== 'active') {
         entry.wanted = true;
         await this.activate(entry, stillWanted);
+        this.notifyChange();
         if (stillWanted()) {
           await this.saveState(entry, { enabled: true, error: entry.record.lastError });
         }
-        this.notifyChange();
       }
       return this.cloneRecord(entry.record);
     });
@@ -246,9 +246,8 @@ export class PluginHost {
       entry.record.status = 'disabled';
       entry.record.enabled = false;
       entry.wanted = false;
-      await this.saveState(entry, { enabled: false, error: undefined });
-
       this.notifyChange();
+      await this.saveState(entry, { enabled: false, error: undefined });
       return this.cloneRecord(entry.record);
     });
   }
@@ -263,15 +262,21 @@ export class PluginHost {
       }
       await this.stop(entry);
       this.entries.delete(pluginId);
-      const saved = (await loadPluginRegistry(this.storageBackend))[pluginId];
-      if (saved?.sha256 && this.bundles) {
-        const { cache, bundles } = await this.openCache();
-        await cache.removePluginBundle(this.storageBackend, bundles, pluginId);
-      } else {
-        await updatePluginRegistry(this.storageBackend, registry => delete registry[pluginId]);
-      }
-
       this.notifyChange();
+
+      let hasCode = false;
+      await updatePluginRegistry(this.storageBackend, registry => {
+        hasCode = Boolean(registry[pluginId]?.sha256);
+        delete registry[pluginId];
+      });
+      if (hasCode && this.bundles) {
+        try {
+          const { cache, bundles } = await this.openCache();
+          await cache.prunePluginBundles(this.storageBackend, bundles, pluginId);
+        } catch {
+          // Code without a registry entry never runs, and the next installation of the plugin clears it.
+        }
+      }
       return true;
     });
   }
@@ -486,11 +491,14 @@ export class PluginHost {
     if (registry.length === 0) {
       return;
     }
-    // Lets the browser display the player first. A hidden page displays nothing.
-    await new Promise<void>(resolve => {
-      setTimeout(resolve, 200);
-      globalThis.requestAnimationFrame?.(() => setTimeout(resolve));
-    });
+    const nextFrame = globalThis.requestAnimationFrame;
+    if (nextFrame) {
+      // Lets the browser display the player first. The delay is for hidden pages, which have no frames.
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 1000);
+        nextFrame(() => setTimeout(resolve));
+      });
+    }
     await Promise.all(
       registry.map(([id, saved]) =>
         this.enqueue(id, stillWanted => this.restorePlugin(id, saved, stillWanted)).catch(() => {

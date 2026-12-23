@@ -212,6 +212,30 @@ test('a player removed while it is still loading stays released, and can be put 
   await waitForState(page, s => s.currentTime > 0.3, { selector: '#late' });
 });
 
+test('a player removed as soon as it is inserted takes nothing with it', async t => {
+  const { page } = await open(t);
+
+  await page.evaluate(() => {
+    const player = document.createElement('mplay3r-app');
+    player.id = 'flash';
+    document.querySelector('main').append(player);
+    player.remove();
+    window.__player = player;
+  });
+  await pause(500);
+  // Once the other player is gone too, nothing owns MediaSession.
+  await page.evaluate(() => document.querySelector('#mplay3r').remove());
+  await pause(200);
+  assert.deepEqual(await activeHandlers(page), []);
+
+  await reattachPlayer(page);
+  await waitForPlayer(page, '#flash');
+  await callPlayer(page, 'addTracks', [[track('back')]], '#flash');
+  await callPlayer(page, 'play', [], '#flash');
+  await waitForState(page, s => s.currentTime > 0.3, { selector: '#flash' });
+  assert.ok((await activeHandlers(page)).includes('play'));
+});
+
 test('quick removals and re-attachments leave exactly one working engine, or none', async t => {
   const { page } = await open(t);
   await callPlayer(page, 'addTracks', [[track('one')]]);
@@ -686,6 +710,39 @@ test('a player removed while it restores its playlist leaves the saved one alone
 
   const writes = tauri.callsTo('save_persisted_state').map(call => JSON.parse(call.args.json).savedTracks.length);
   assert.ok(!writes.includes(0), `saved playlist overwritten: ${writes}`);
+});
+
+test('root and network playlist folders are joined correctly', async t => {
+  const cases = [
+    { flavor: posix, dir: '/', entry: 'a.mp3', expected: '/a.mp3' },
+    { flavor: win32, dir: 'C:\\', entry: 'Sub/a.mp3', expected: 'C:\\Sub\\a.mp3' },
+    { flavor: win32, dir: '\\\\nas\\music\\lists', entry: '.\\a.mp3', expected: '\\\\nas\\music\\lists\\a.mp3' },
+    { flavor: win32, dir: '\\\\nas\\music\\lists', entry: '\\a.mp3', expected: '\\\\nas\\music\\a.mp3' },
+  ];
+  for (const { flavor, dir, entry, expected } of cases) {
+    const { page } = await open(t, {
+      tauri: desktop({ flavor, files: [expected], playlist: { name: 'mix.m3u', content: `${entry}\n`, dir } }),
+    });
+
+    await callPlayer(page, 'importPlaylistFile');
+    const state = await waitForState(page, s => s.tracks.length === 1);
+
+    assert.equal(state.tracks[0].filePath, expected);
+    assert.ok(state.tracks[0].src.startsWith(harness.server.origin), `${dir} + ${entry}`);
+  }
+});
+
+test('the desktop window follows the size of a player that was put back', async t => {
+  const { page, tauri } = await open(t, { tauri: true });
+  const resizes = () => tauri.callsTo('window_resize_to_content').length;
+  await waitFor(() => resizes() > 0, { message: 'window never sized' });
+
+  await removePlayer(page);
+  await pause(300);
+  const before = resizes();
+  await reattachPlayer(page);
+
+  await waitFor(() => resizes() > before, { message: 'window not sized again' });
 });
 
 test('closing the desktop window saves the pending state first', async t => {

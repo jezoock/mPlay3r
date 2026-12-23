@@ -69,19 +69,9 @@ const startCounting = page =>
       Object.defineProperty(range, 'refresh', { value: () => ((counts.refreshes[name] += 1), refresh.call(range)) });
     }
 
-    let changed = false;
-    new MutationObserver(() => (changed = true)).observe(player.querySelector('mp-transport'), {
-      attributes: true,
-      characterData: true,
-      childList: true,
-      subtree: true,
-    });
-    const nextFrame = () => {
-      counts.frames += changed ? 1 : 0;
-      changed = false;
-      requestAnimationFrame(nextFrame);
-    };
-    requestAnimationFrame(nextFrame);
+    // The runtime asks for a frame each time it has something to draw.
+    const { requestAnimationFrame } = window;
+    window.requestAnimationFrame = callback => ((counts.frames += 1), requestAnimationFrame(callback));
   }, RANGES);
 
 const readCounts = page => page.evaluate(() => window.__counts);
@@ -129,8 +119,8 @@ test('playing refreshes only the position, in one frame for each update', async 
   let counts = await readCounts(page);
   assert.ok(counts.refreshes['Playback position'] > 0);
   assert.deepEqual([counts.refreshes.Volume, counts.refreshes['Stereo balance']], [0, 0]);
-  // Two spare frames: what was under way when the count started, and the buffer.
-  assert.ok(counts.frames <= counts.timeUpdates + 2, `${counts.frames} frames changed for ${counts.timeUpdates} updates`);
+  // One to spare: the count may start between an update and its frame.
+  assert.ok(counts.frames <= counts.timeUpdates + 1, `${counts.frames} frames asked for ${counts.timeUpdates} updates`);
 
   await callPlayer(page, 'setVolume', [0.3]);
   await waitForRange(page, 'Volume', { value: 30, text: '30%' });

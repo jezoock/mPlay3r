@@ -60,11 +60,11 @@ const editBundles = (page, change = '') =>
           request.onsuccess = () => resolve(request.result);
           request.onerror = () => reject(request.error);
         });
-      const db = await done(indexedDB.open(name));
-      if (!db.objectStoreNames.contains('bundles')) {
-        db.close();
+      // Opening it would create it, without its content.
+      if (!(await indexedDB.databases()).some(db => db.name === name)) {
         return [];
       }
+      const db = await done(indexedDB.open(name));
       const store = db.transaction('bundles', 'readwrite').objectStore('bundles');
       const records = await done(store.getAll());
       new Function('store', 'records', body)(store, records);
@@ -125,6 +125,13 @@ const registerFromPage = (page, id, { version = '9.0.0', enable } = {}) =>
       ),
     [id, version, enable ?? null],
   );
+
+/** Serves a page with these players, and returns its path. */
+function servePlayers(name, players) {
+  const head = '<link rel="stylesheet" href="/css/minimal.css"><script type="module" src="/build/mplay3r.esm.js"></script>';
+  harness.server.setFile(`/${name}.html`, `<!doctype html>${head}<main>${players}</main>`);
+  return `/${name}.html`;
+}
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
@@ -229,21 +236,19 @@ test('uninstalling a plugin removes its saved code', async t => {
 });
 
 test('with persist="false", nothing is saved nor restored', async t => {
-  const html = `<!doctype html><link rel="stylesheet" href="/css/minimal.css"><script type="module" src="/build/mplay3r.esm.js"></script>
-    <main><mplay3r-app persist="false"></mplay3r-app></main>`;
-  harness.server.setFile('/volatile.html', html);
-  harness.server.setFile('/kept.html', html.replace(' persist="false"', ''));
-  const { page } = await harness.open(t, { path: '/volatile.html' });
+  const volatile = servePlayers('volatile', '<mplay3r-app persist="false"></mplay3r-app>');
+  const kept = servePlayers('kept', '<mplay3r-app></mplay3r-app>');
+  const { page } = await harness.open(t, { path: volatile });
   await importAndWait(page, 'volatile');
   assert.deepEqual(await savedRegistry(page), {});
   assert.deepEqual(await editBundles(page), []);
 
   // A plugin saved by another player of the site is not started either.
-  await page.goto(harness.server.url('/kept.html'));
+  await page.goto(harness.server.url(kept));
   await waitForPlayer(page);
   assert.deepEqual(await plugins(page), {});
   await importAndWait(page, 'other');
-  await page.goto(harness.server.url('/volatile.html'));
+  await page.goto(harness.server.url(volatile));
   await waitForPlayer(page);
   await pause(500);
   assert.deepEqual(await plugins(page), {});
@@ -308,7 +313,7 @@ test('a plugin whose saved code was modified is refused, the others start', asyn
 test('entries of the previous format are read, and never shown as active', async t => {
   const { page } = await harness.open(t, {
     initScript: key => {
-      if (!localStorage.getItem(key)) {
+      if (location.protocol === 'http:' && !localStorage.getItem(key)) {
         localStorage.setItem(key, JSON.stringify({ lost: { enabled: true, version: '1.2.3' }, off: { enabled: false, version: '1.0.0' } }));
       }
     },
@@ -439,9 +444,9 @@ test('two tabs and two players do not erase the plugins of each other', async t 
   const { page, context } = await harness.open(t);
   await importAndWait(page, 'shared');
   const other = await context.newPage();
-  await other.goto(harness.server.url('/embed-demo.html'));
+  await other.goto(harness.server.url(servePlayers('two', '<mplay3r-app id="a"></mplay3r-app><mplay3r-app id="b"></mplay3r-app>')));
   await waitForPlayer(other);
-  const [first, second] = await other.evaluate(() => [...document.querySelectorAll('mplay3r-app')].map(player => `#${player.id}`));
+  const [first, second] = ['#a', '#b'];
   await waitForPlugin(other, 'shared', 'active', first);
   await waitForPlugin(other, 'shared', 'active', second);
 

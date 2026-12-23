@@ -1,6 +1,5 @@
 import type { InstallPluginOptions, PluginHost } from './host';
 import { PluginIntegrityError, verifySha256 } from './integrity';
-import { parseLocalPluginZip } from './local-archive';
 import { DEFAULT_PLUGIN_REGISTRY_URL, isAllowedRemoteUrl, parseRegistryDocument, resolveRegistryEntryUrl } from './registry';
 import type { StoreCatalogItem } from './registry';
 import { createDefaultPluginStorage } from './storage';
@@ -220,6 +219,7 @@ export class PluginStore {
     let expectedManifest: PluginManifest | undefined;
 
     if (lowerName.endsWith('.zip')) {
+      const { parseLocalPluginZip } = await import('./local-archive');
       const extracted = await parseLocalPluginZip(rawBuffer);
       sourceBytes = extracted.entrySource;
       expectedManifest = extracted.manifest;

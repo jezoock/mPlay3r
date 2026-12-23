@@ -193,9 +193,6 @@ export class MPlay3rApp {
   @State() status: PlaybackStatus = 'stopped';
   @State() trackList: Track[] = [];
   @State() currentIndex = -1;
-  @State() currentTime = 0;
-  @State() duration = 0;
-  @State() buffered = 0;
   @State() volume = 0.85;
   @State() muted = false;
   @State() balance = 0;
@@ -246,6 +243,15 @@ export class MPlay3rApp {
   private resizeRafId?: number;
   private lastWindowSize = '';
   private dragDepth = 0;
+  // Not states: a render of the root goes through every row of the playlist, too much for each `timeupdate`.
+  // `showTime` hands them to the transport.
+  private currentTime = 0;
+  private duration = 0;
+  private buffered = 0;
+  private transportEl?: HTMLMpTransportElement;
+  private visibleTracks: Track[] = [];
+  private visibleSource?: Track[];
+  private visibleQuery = '';
   private markupSettings: string[] = [];
   private released = false;
   private rendered = false;
@@ -622,6 +628,7 @@ export class MPlay3rApp {
       if (!nextTrack) {
         await this.stop();
         this.duration = 0;
+        this.showTime();
       } else if (wasPlaying) {
         await this.engine.play(nextTrack.src);
         this.updateMediaSessionMetadata(nextTrack);
@@ -1073,6 +1080,7 @@ export class MPlay3rApp {
         this.currentTime = currentTime;
         this.duration = duration;
         this.buffered = buffered;
+        this.showTime();
         const payload = {
           currentTime,
           duration,
@@ -1083,6 +1091,7 @@ export class MPlay3rApp {
       },
       onDurationChange: duration => {
         this.duration = duration;
+        this.showTime();
         const active = this.playlist.getCurrentTrack();
         if (active && (!active.duration || Math.abs(active.duration - duration) > 1)) {
           this.playlist.updateTrackMeta(active.id, { duration });
@@ -1709,12 +1718,35 @@ export class MPlay3rApp {
     }
   }
 
+  /** Updates the time shown by the transport, after a change that does not render the root; `el` comes from each render. */
+  private showTime(el = this.transportEl): void {
+    this.transportEl = el;
+    if (el) {
+      el.duration = this.duration;
+      el.buffered = this.buffered;
+      el.currentTime = this.currentTime;
+    }
+  }
+
+  /**
+   * The rows of the playlist panel: the same array until the tracks or the filter change, so that `timeupdate` does not
+   * render them again. `syncPlaylistView` gives a new `trackList` after every change, those made inside a track included.
+   */
+  private getVisibleTracks(): Track[] {
+    if (this.visibleSource !== this.trackList || this.visibleQuery !== this.filterQuery) {
+      this.visibleSource = this.trackList;
+      this.visibleQuery = this.filterQuery;
+      this.visibleTracks = this.playlist.getFilteredTracks(this.filterQuery);
+    }
+    return this.visibleTracks;
+  }
+
   //#endregion
 
   render() {
     const targetSelector = `#${this.playerId}`;
     const currentTrack = this.currentIndex >= 0 ? (this.trackList[this.currentIndex] ?? null) : null;
-    const filteredTracks = this.playlist ? this.playlist.getFilteredTracks(this.filterQuery) : [];
+    const filteredTracks = this.getVisibleTracks();
     const visualizerSlots = this.pluginSlots.filter(s => s.slot === 'visualizer');
     const trackInfoSlots = this.pluginSlots.filter(s => s.slot === 'track-info');
     const panelSlots = this.pluginSlots.filter(s => s.slot === 'panel');
@@ -1817,9 +1849,6 @@ export class MPlay3rApp {
               track={currentTrack}
               trackIndex={this.currentIndex}
               trackCount={this.trackList.length}
-              currentTime={this.currentTime}
-              duration={this.duration}
-              buffered={this.buffered}
               volume={this.volume}
               muted={this.muted}
               balance={this.balance}
@@ -1827,6 +1856,7 @@ export class MPlay3rApp {
               repeat={this.repeat}
               showRemaining={this.showRemaining}
               compact={this.compact}
+              ref={el => this.showTime(el)}
               onMpSeek={event => void this.seek(event.detail)}
               onMpVolumeChange={event => void this.setVolume(event.detail)}
               onMpBalanceChange={event => void this.setBalance(event.detail)}

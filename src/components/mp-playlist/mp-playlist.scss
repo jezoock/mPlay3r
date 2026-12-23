@@ -38,6 +38,9 @@
   &__body {
     max-height: 17.5rem;
     overflow-y: auto;
+    // What changes around the list (the time, 4 times a second) then leaves its rows out of the layout and the paint.
+    // Rather than `content-visibility: auto` on the rows, which hides the content of those out of view from screen readers.
+    contain: layout paint;
   }
 
   &__empty {

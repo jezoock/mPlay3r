@@ -2,6 +2,7 @@
  * Life cycle of `<mplay3r-app>`, keyboard shortcuts, MediaSession and failed imports.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import test from 'node:test';
 import { callPlayer, createWav, setupHarness, waitFor, waitForPlayer, waitForState } from './helpers.mjs';
@@ -610,6 +611,24 @@ test('a desktop playlist is resolved with Windows paths', async t => {
     ['C:\\lists\\a b.mp3', 'C:\\music\\up.mp3', 'C:\\root.mp3', 'D:\\other.mp3'],
   );
   assert.ok(state.tracks.every(item => item.src.startsWith(harness.server.origin)));
+});
+
+test('the files asked for are those the application authorizes when the playlist is chosen', async t => {
+  // Shared with the tests of `src-tauri/src/audio_grants.rs`.
+  const { cases } = JSON.parse(readFileSync(new URL('../fixtures/playlist-paths.json', import.meta.url), 'utf8'));
+  let current;
+  const { page, tauri } = await open(t, {
+    tauri: cmd => (cmd === 'pick_playlist_file' ? { name: current.file, content: current.content, dir: current.dir } : undefined),
+  });
+  for (current of cases) {
+    const before = tauri.calls.length;
+    await callPlayer(page, 'importPlaylistFile');
+    const asked = tauri.calls
+      .slice(before)
+      .filter(call => call.cmd === 'resolve_audio_paths')
+      .flatMap(call => call.args.paths);
+    assert.deepEqual(asked, current.asked, current.name);
+  }
 });
 
 test('without a playlist folder, only absolute paths are resolved', async t => {

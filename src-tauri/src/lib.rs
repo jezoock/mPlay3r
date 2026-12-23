@@ -1,3 +1,4 @@
+mod audio_grants;
 mod lan_server;
 #[cfg(target_os = "linux")]
 mod local_media;
@@ -5,6 +6,7 @@ mod portable;
 mod streaming;
 mod tags;
 
+use audio_grants::AudioGrants;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -17,7 +19,7 @@ use tauri::http::{header, Response, StatusCode};
 use tauri::{Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
-/// Security allowlist of canonical audio paths explicitly selected by the user.
+/// Canonical audio paths opened since the start, which can be played and tagged. `AudioGrants` tells which ones can be.
 struct AllowedPaths(Mutex<HashSet<PathBuf>>);
 
 /// Plays local files on Linux. Empty when the server could not start.
@@ -193,6 +195,30 @@ fn authorize_audio_path(path: &Path, allowlist: &AllowedPaths) -> Option<Desktop
     })
 }
 
+/// Opens files the user has just chosen, and remembers them for the next starts.
+fn open_chosen_files(
+    paths: impl IntoIterator<Item = PathBuf>,
+    allowlist: &AllowedPaths,
+    grants: &AudioGrants,
+) -> Vec<DesktopAudioFile> {
+    let files: Vec<_> = paths
+        .into_iter()
+        .filter_map(|path| authorize_audio_path(&path, allowlist))
+        .collect();
+    grants.add(files.iter().map(|file| file.path.clone()));
+    files
+}
+
+/// Opens files the page asks for by path: only those the user chose one day, under this name or their real one.
+fn open_granted_files(paths: Vec<String>, allowlist: &AllowedPaths, grants: &AudioGrants) -> Vec<DesktopAudioFile> {
+    let granted = paths.into_iter().map(PathBuf::from).filter(|path| {
+        grants.contains(&path.to_string_lossy())
+            || fs::canonicalize(path).is_ok_and(|real| grants.contains(&path_for_js(&real)))
+    });
+    // The page keeps the real path it receives, and will ask for it next time.
+    open_chosen_files(granted, allowlist, grants)
+}
+
 fn file_path_to_pathbuf(fp: FilePath) -> Option<PathBuf> {
     fp.into_path().ok()
 }
@@ -211,6 +237,7 @@ fn get_app_info(storage: State<'_, AppStorageState>) -> DesktopAppInfo {
 async fn pick_audio_files(
     app: tauri::AppHandle,
     allowlist: State<'_, AllowedPaths>,
+    grants: State<'_, AudioGrants>,
 ) -> Result<Vec<DesktopAudioFile>, String> {
     let picked = app
         .dialog()
@@ -222,17 +249,15 @@ async fn pick_audio_files(
         return Ok(Vec::new());
     };
 
-    Ok(paths
-        .into_iter()
-        .filter_map(file_path_to_pathbuf)
-        .filter_map(|p| authorize_audio_path(&p, &allowlist))
-        .collect())
+    let paths = paths.into_iter().filter_map(file_path_to_pathbuf);
+    Ok(open_chosen_files(paths, &allowlist, &grants))
 }
 
 #[tauri::command]
 async fn pick_audio_folder(
     app: tauri::AppHandle,
     allowlist: State<'_, AllowedPaths>,
+    grants: State<'_, AudioGrants>,
 ) -> Result<Vec<DesktopAudioFile>, String> {
     let Some(folder) = app
         .dialog()
@@ -245,18 +270,16 @@ async fn pick_audio_folder(
 
     let mut found = Vec::new();
     streaming::scan_folder_recursive(&folder, &mut found);
-    Ok(found
-        .into_iter()
-        .filter_map(|p| authorize_audio_path(&p, &allowlist))
-        .collect())
+    Ok(open_chosen_files(found, &allowlist, &grants))
 }
 
 #[tauri::command]
-fn resolve_audio_paths(paths: Vec<String>, allowlist: State<'_, AllowedPaths>) -> Vec<DesktopAudioFile> {
-    paths
-        .into_iter()
-        .filter_map(|raw| authorize_audio_path(Path::new(&raw), &allowlist))
-        .collect()
+fn resolve_audio_paths(
+    paths: Vec<String>,
+    allowlist: State<'_, AllowedPaths>,
+    grants: State<'_, AudioGrants>,
+) -> Vec<DesktopAudioFile> {
+    open_granted_files(paths, &allowlist, &grants)
 }
 
 /// Windows-1252 characters for bytes `0x80..=0x9F`; every other byte equals its Unicode code point.
@@ -309,8 +332,19 @@ fn read_playlist_file(path: &Path) -> Result<PlaylistFilePayload, String> {
     Ok(PlaylistFilePayload { name, content, dir })
 }
 
+/// Reads a playlist the user has just chosen. The page then asks for the files it cites.
+fn open_playlist(path: &Path, grants: &AudioGrants) -> Result<PlaylistFilePayload, String> {
+    let playlist = read_playlist_file(path)?;
+    let cited = audio_grants::playlist_paths(&playlist.name, &playlist.content, &playlist.dir);
+    grants.add(cited.into_iter().flat_map(audio_grants::names_of));
+    Ok(playlist)
+}
+
 #[tauri::command]
-async fn pick_playlist_file(app: tauri::AppHandle) -> Result<Option<PlaylistFilePayload>, String> {
+async fn pick_playlist_file(
+    app: tauri::AppHandle,
+    grants: State<'_, AudioGrants>,
+) -> Result<Option<PlaylistFilePayload>, String> {
     let Some(path) = app
         .dialog()
         .file()
@@ -321,7 +355,7 @@ async fn pick_playlist_file(app: tauri::AppHandle) -> Result<Option<PlaylistFile
         return Ok(None);
     };
 
-    read_playlist_file(&path).map(Some)
+    open_playlist(&path, &grants).map(Some)
 }
 
 #[tauri::command]
@@ -329,6 +363,7 @@ async fn save_playlist_file(
     app: tauri::AppHandle,
     content: String,
     default_name: String,
+    grants: State<'_, AudioGrants>,
 ) -> Result<bool, String> {
     let Some(dest) = app
         .dialog()
@@ -341,6 +376,9 @@ async fn save_playlist_file(
         return Ok(false);
     };
 
+    if grants.is_own_file(&dest) {
+        return Err("This file belongs to mPlay3r: choose another name.".to_string());
+    }
     fs::write(dest, content).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -353,14 +391,14 @@ fn load_persisted_state(storage: State<'_, AppStorageState>) -> Option<String> {
 }
 
 #[tauri::command]
-fn save_persisted_state(storage: State<'_, AppStorageState>, json: String) -> bool {
+fn save_persisted_state(storage: State<'_, AppStorageState>, grants: State<'_, AudioGrants>, json: String) -> bool {
     // Saved tracks carry their address. It is never reused, but the token in it must not reach the disk.
     #[cfg(target_os = "linux")]
     let json = match LOCAL_MEDIA.get() {
         Some(server) => server.redact(&json),
         None => json,
     };
-    portable::write_state_file(&storage.data_dir, &json).is_ok()
+    portable::write_state_file(&storage.data_dir, &grants.state_to_save(json)).is_ok()
 }
 
 #[tauri::command]
@@ -595,7 +633,7 @@ pub fn run() {
         window_resize_to_content
     ];
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AllowedPaths(Mutex::new(HashSet::new())))
         .manage(lan_server::LanServerManager::default())
@@ -608,16 +646,6 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "linux")]
             start_local_media_server(app);
-            let exe_dir = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(Path::to_path_buf));
-            let config_dir = app.path().app_config_dir().ok();
-            let (is_portable, data_dir) =
-                portable::resolve_data_dir(exe_dir.as_deref(), config_dir.as_deref());
-            app.manage(AppStorageState {
-                is_portable,
-                data_dir,
-            });
             Ok(())
         })
         // Runs on the main thread in the order JavaScript issued the calls, which the queues preserve.
@@ -631,12 +659,25 @@ pub fn run() {
             None => commands(invoke),
         })
         .build(tauri::generate_context!())
-        .expect("error while running mPlay3r desktop application")
-        .run(move |_app, event| {
-            if let tauri::RunEvent::Exit = event {
-                exit_queues.flush_writes();
-            }
-        });
+        .expect("error while running mPlay3r desktop application");
+
+    // The window opens in `run`: nothing of the page can write in the folder before it has been read.
+    open_data_dir(&app);
+    app.run(move |_app, event| {
+        if let tauri::RunEvent::Exit = event {
+            exit_queues.flush_writes();
+        }
+    });
+}
+
+fn open_data_dir(app: &tauri::App) {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let config_dir = app.path().app_config_dir().ok();
+    let (is_portable, data_dir) = portable::resolve_data_dir(exe_dir.as_deref(), config_dir.as_deref());
+    app.manage(AudioGrants::open(&data_dir));
+    app.manage(AppStorageState { is_portable, data_dir });
 }
 
 #[cfg(test)]

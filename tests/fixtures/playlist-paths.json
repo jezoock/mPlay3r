@@ -1,0 +1,100 @@
+{
+  "about": "Files cited by a playlist chosen in the desktop application. The page asks for `asked` (src/core/playlist-io.ts and mplay3r-app.tsx), and src-tauri/src/audio_grants.rs authorizes these paths. `alsoGranted`: authorized without being asked for.",
+  "cases": [
+    {
+      "name": "M3U with relative, absolute and remote entries",
+      "file": "mix.m3u",
+      "dir": "/music/lists",
+      "content": "#EXTM3U\n#EXTINF:12,Artist - Title\nAlbum/a.mp3\n  ./b.MP3  \n././.\\c.flac\n../up.ogg\n..\\Other\\d.mp3\n/music/x/../e.wav\n#not a file.mp3\nhttps://example.org/f.mp3\nhttp:g.mp3\nftp://example.org/h.mp3\n",
+      "asked": [
+        "/music/lists/Album/a.mp3",
+        "/music/lists/b.MP3",
+        "/music/lists/c.flac",
+        "/music/lists/../up.ogg",
+        "/music/lists/../Other/d.mp3",
+        "/music/x/../e.wav"
+      ]
+    },
+    {
+      "name": "Every kind of line break and of space around the entries",
+      "file": "mix.m3u8",
+      "dir": "/",
+      "content": "\ufeffa.mp3\r\n\u00a0b.mp3\u3000\rc d.mp3\t\n\n\u0085e.mp3\u0085.mp3\n",
+      "asked": ["/a.mp3", "/b.mp3", "/c d.mp3", "/\u0085e.mp3\u0085.mp3"]
+    },
+    {
+      "name": "Characters which mean something in an address",
+      "file": "mix.m3u",
+      "dir": "/m",
+      "content": "100% #1?.mp3\na:b.mp3\n1: intro.mp3\nAC-DC: Live.mp3\nmplay3r:x.mp3\n[live].mp3\nFile1=x.mp3\n",
+      "asked": ["/m/100% #1?.mp3", "a:b.mp3", "/m/1: intro.mp3", "/m/AC-DC: Live.mp3", "/m/[live].mp3", "/m/File1=x.mp3"]
+    },
+    {
+      "name": "file:// addresses",
+      "file": "mix.m3u",
+      "dir": "/m",
+      "content": "file:///music/a%20b.mp3\nFILE://localhost/music/c.mp3\nfile://nas/music/d.mp3\nfile:///C:/Music/e.mp3\nfile:///music/%FF.mp3\nfile:f.mp3\n",
+      "asked": [],
+      "alsoGranted": ["/music/a b.mp3", "/music/c.mp3", "\\\\nas\\music\\d.mp3", "C:\\Music\\e.mp3"]
+    },
+    {
+      "name": "PLS by its extension",
+      "file": "radio.PLS",
+      "dir": "/m",
+      "content": "[playlist]\r\nNumberOfEntries=3\r\nFile1=a.mp3\r\nTitle1=b.mp3\r\n file 02x = c.mp3\r\n FILE02 =  d = e.mp3 \r\nFile3=\r\n;File4=f.mp3\r\nFile5=https://example.org/g.mp3\r\nh.mp3\r\n",
+      "asked": ["/m/a.mp3", "/m/d = e.mp3"]
+    },
+    {
+      "name": "PLS by its content",
+      "file": "list.m3u",
+      "dir": "/m",
+      "content": "\n  [PlayList]\nFile1=/abs/a.mp3\nb.mp3\n",
+      "asked": ["/abs/a.mp3"]
+    },
+    {
+      "name": "Windows drive",
+      "file": "mix.m3u",
+      "dir": "C:\\lists",
+      "content": "a b.mp3\n../music/up.mp3\n\\root.mp3\n/slash.mp3\nD:/other.mp3\nD:drive.mp3\n\\\\nas\\share\\n.mp3\n//nas/share/m.mp3\n.\\c.mp3\n",
+      "asked": [
+        "C:\\lists\\a b.mp3",
+        "C:\\lists\\..\\music\\up.mp3",
+        "C:\\root.mp3",
+        "C:\\slash.mp3",
+        "D:\\other.mp3",
+        "D:drive.mp3",
+        "\\\\nas\\share\\n.mp3",
+        "\\\\nas\\share\\m.mp3",
+        "C:\\lists\\c.mp3"
+      ]
+    },
+    {
+      "name": "Windows share and root of a drive",
+      "file": "mix.m3u",
+      "dir": "\\\\nas\\music\\lists",
+      "content": "a.mp3\n\\b.mp3\n",
+      "asked": ["\\\\nas\\music\\lists\\a.mp3", "\\\\nas\\music\\b.mp3"]
+    },
+    {
+      "name": "Root of a drive",
+      "file": "mix.m3u",
+      "dir": "C:\\",
+      "content": "a.mp3\n",
+      "asked": ["C:\\a.mp3"]
+    },
+    {
+      "name": "Windows paths read elsewhere",
+      "file": "mix.m3u",
+      "dir": "/m",
+      "content": "C:\\Music\\a.mp3\n\\\\nas\\b.mp3\n\\c.mp3\n",
+      "asked": ["C:\\Music\\a.mp3", "\\\\nas\\b.mp3", "/c.mp3"]
+    },
+    {
+      "name": "Unknown folder",
+      "file": "mix.m3u",
+      "dir": "",
+      "content": "/music/a.mp3\nAlbum/b.mp3\nC:/c.mp3\nC:d.mp3\n",
+      "asked": ["/music/a.mp3", "C:/c.mp3"]
+    }
+  ]
+}

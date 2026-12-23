@@ -43,7 +43,7 @@ Issus de la lecture du code.
 7. **Origine** : montrer le registre d'où vient un plugin, et ne pas proposer comme mise à jour une version d'un autre registre que celui d'origine sans le dire.
 8. **Téléchargement** : lui donner un délai maximal, plus long que celui des catalogues.
 
-**Budget de poids** : le graphe d'intégration est à environ 0,1 Ko de sa limite de 75 Ko. L'écran de consentement n'y tiendra pas sans gagner de la place ailleurs, ou sans décision de l'utilisateur.
+**Budget de poids** : le graphe d'intégration est à environ 0,05 Ko de sa limite de 75 Ko. L'écran de consentement n'y tiendra pas sans gagner de la place ailleurs, ou sans décision de l'utilisateur.
 
 ## Critères d'acceptation
 

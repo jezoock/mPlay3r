@@ -57,6 +57,8 @@ export class PluginStore {
   private readonly moduleLoader: PluginModuleLoader;
   private readonly timeoutMs: number;
   private registryUrls: string[];
+  /** Saved list as last read. */
+  private savedUrls: string | null = null;
   /** Last readable catalog of each registry, with the rank of its request. */
   private readonly catalogs = new Map<string, { request: number; entries: CatalogEntry[] }>();
   private requests = 0;
@@ -305,13 +307,14 @@ export class PluginStore {
     return host.install(loaded, { replace: true, source, ...(host.getPlugin(id) ? {} : { enable: true }) });
   }
 
-  /** Read each time: another player of the page may have changed the saved list. */
+  /** Read each time: another player of the page may have changed the saved list. Unchanged, it may lack one that could not be saved. */
   private async loadRegistryUrls(): Promise<void> {
     try {
       const raw = await this.storageBackend.getItem(STORE_REGISTRIES_KEY);
-      if (!raw) {
+      if (!raw || raw === this.savedUrls) {
         return;
       }
+      this.savedUrls = raw;
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
         const valid = parsed.filter((u): u is string => typeof u === 'string' && isAllowedRemoteUrl(u));

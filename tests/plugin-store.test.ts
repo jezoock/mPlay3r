@@ -767,6 +767,29 @@ describe('PluginStore catalog loading and local import limits', () => {
     assert.equal(failed.answered, 0);
   });
 
+  it('keeps a registry which could not be saved, and still follows the changes of another player', async () => {
+    let saved = JSON.stringify(['https://a.test/registry.json']);
+    let full = true;
+    const storageBackend = {
+      ...createMemoryPluginStorage(),
+      getItem: async () => saved,
+      setItem: async (_key: string, value: string) => {
+        if (!full) {
+          saved = value;
+        }
+      },
+    };
+    const store = new PluginStore({ coreVersion: '0.1.0', storageBackend });
+    const added = ['https://a.test/registry.json', 'https://b.test/registry.json'];
+    assert.deepEqual(await store.addRegistryUrl(added[1]), added);
+    assert.deepEqual(await store.getRegistryUrls(), added);
+
+    full = false;
+    const other = new PluginStore({ coreVersion: '0.1.0', storageBackend });
+    const both = await other.addRegistryUrl('https://c.test/registry.json');
+    assert.deepEqual(await store.getRegistryUrls(), both);
+  });
+
   it('refuses a file which is too large before reading it', async () => {
     const store = storeOf(['one'], async () => reply());
     const host = {} as PluginHost;

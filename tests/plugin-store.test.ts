@@ -379,6 +379,62 @@ describe('PR #8 Integrated Plugin Store & SHA-256 Registry', () => {
       assert.equal(activatedVersion, '1.1.0');
     });
 
+    it('keeps the old version and its state when an update fails or when the plugin is disabled', async () => {
+      const host = new PluginHost(createHostAdapter('0.1.0'), createMemoryPluginStorage());
+      const events: string[] = [];
+      const manifestOf = (version: string): PluginManifest => ({
+        id: 'mplay3r.updated',
+        name: 'Updated',
+        version,
+        description: 'Local update',
+        category: 'dsp',
+        permissions: ['ui-slot'],
+      });
+      const store = new PluginStore({
+        coreVersion: '0.1.0',
+        storageBackend: createMemoryPluginStorage(),
+        moduleLoader: async bytes => {
+          const [version, flaw] = new TextDecoder().decode(bytes).split(' ');
+          return {
+            manifest: { ...manifestOf(version), ...(flaw === 'too-new' ? { minCoreVersion: '9.0.0' } : {}) },
+            activate(ctx) {
+              ctx.registerSlot({ id: 'panel', slot: 'panel', title: version, mount: () => undefined });
+              if (flaw === 'broken') throw new Error('bad release');
+              events.push(`start ${version}`);
+            },
+            deactivate: () => void events.push(`stop ${version}`),
+          };
+        },
+      });
+      const importFile = (content: string) =>
+        store.installFromLocalFile(
+          { name: 'updated.js', arrayBuffer: async () => new TextEncoder().encode(content).buffer as ArrayBuffer },
+          host,
+        );
+      const current = () => {
+        const record = host.getPlugin('mplay3r.updated');
+        return [record?.manifest.version, record?.status, host.getSlots().map(slot => slot.title)];
+      };
+
+      await importFile('1.0.0');
+      // Refused before the old version is touched.
+      await assert.rejects(() => importFile('1.1.0 too-new'), PluginValidationError);
+      assert.deepEqual(events, ['start 1.0.0']);
+      await assert.rejects(() => importFile('1.1.0 broken'), /bad release.*v1\.0\.0 was kept/);
+      assert.deepEqual(current(), ['1.0.0', 'active', ['1.0.0']]);
+      assert.deepEqual(events, ['start 1.0.0', 'stop 1.0.0', 'start 1.0.0']);
+
+      await host.disable('mplay3r.updated');
+      assert.equal((await importFile('1.2.0')).status, 'disabled');
+      assert.deepEqual(current(), ['1.2.0', 'disabled', []]);
+      assert.equal((await host.enable('mplay3r.updated')).status, 'active');
+
+      // Removed then imported again: a new choice of the user.
+      await host.disable('mplay3r.updated');
+      await host.uninstall('mplay3r.updated');
+      assert.equal((await importFile('1.2.0')).status, 'active');
+    });
+
     it('rejects manifest substitution and persists custom third-party registries', async () => {
       const storage = createMemoryPluginStorage();
       const host = new PluginHost(createHostAdapter('0.1.0'), storage);

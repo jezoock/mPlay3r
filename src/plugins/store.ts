@@ -1,6 +1,5 @@
-import type { PluginHost } from './host';
+import type { InstallPluginOptions, PluginHost } from './host';
 import { PluginIntegrityError, verifySha256 } from './integrity';
-import { parseLocalPluginZip } from './local-archive';
 import { DEFAULT_PLUGIN_REGISTRY_URL, isAllowedRemoteUrl, parseRegistryDocument, resolveRegistryEntryUrl } from './registry';
 import type { StoreCatalogItem } from './registry';
 import { createDefaultPluginStorage } from './storage';
@@ -26,28 +25,8 @@ export interface CatalogRefreshResult {
   errors: Array<{ url: string; message: string }>;
 }
 
-/** Extracts an `MPlay3rPlugin` instance from a dynamically imported ES module namespace. */
-function unwrapPluginModule(mod: Record<string, unknown>): MPlay3rPlugin {
-  const candidate = (mod.default ?? mod.plugin ?? mod) as Partial<MPlay3rPlugin> | undefined;
-  if (!candidate || typeof candidate.activate !== 'function' || !candidate.manifest) {
-    throw new PluginValidationError(['Plugin module must export a default or named `plugin` object with `manifest` and `activate(ctx)`.']);
-  }
-  return candidate as MPlay3rPlugin;
-}
-
-/** Default browser ESM loader using an ephemeral Blob URL (revoked immediately after import). */
-async function defaultBlobModuleLoader(sourceBytes: Uint8Array): Promise<MPlay3rPlugin> {
-  const copy = new Uint8Array(new ArrayBuffer(sourceBytes.byteLength));
-  copy.set(sourceBytes);
-  const blob = new Blob([copy], { type: 'text/javascript;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  try {
-    const mod = (await import(url)) as Record<string, unknown>;
-    return unwrapPluginModule(mod);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+/** Default loader, in the file of the saved plugins: it is only needed once a plugin is installed. */
+const loadFromBytes: PluginModuleLoader = async bytes => (await import('./bundle-cache')).loadPluginModule(bytes);
 
 /**
  * Integrated Phase 2 Plugin Store client.
@@ -71,7 +50,7 @@ export class PluginStore {
     const customFetcher = options.fetcher;
     this.fetcher = (input, init) =>
       customFetcher && customFetcher !== globalThis.fetch ? customFetcher(input, init) : globalThis.fetch(input, init);
-    this.moduleLoader = options.moduleLoader ?? defaultBlobModuleLoader;
+    this.moduleLoader = options.moduleLoader ?? loadFromBytes;
     this.registryUrls =
       options.initialRegistries && options.initialRegistries.length > 0
         ? Array.from(new Set(options.initialRegistries.filter(isAllowedRemoteUrl)))
@@ -225,11 +204,7 @@ export class PluginStore {
       ]);
     }
 
-    // Replace existing version cleanly on update.
-    if (host.getPlugin(manifest.id)) {
-      await host.uninstall(manifest.id);
-    }
-    return host.install(loaded, { enable: true });
+    return this.installLoaded(loaded, manifest.id, { origin: 'registry', bytes }, host);
   }
 
   /** Imports a local `.zip` package (`manifest.json` + bundle) or standalone `.js`/`.mjs` plugin file. */
@@ -244,6 +219,7 @@ export class PluginStore {
     let expectedManifest: PluginManifest | undefined;
 
     if (lowerName.endsWith('.zip')) {
+      const { parseLocalPluginZip } = await import('./local-archive');
       const extracted = await parseLocalPluginZip(rawBuffer);
       sourceBytes = extracted.entrySource;
       expectedManifest = extracted.manifest;
@@ -264,10 +240,17 @@ export class PluginStore {
       ]);
     }
 
-    if (host.getPlugin(check.manifest.id)) {
-      await host.uninstall(check.manifest.id);
-    }
-    return host.install(loaded, { enable: true });
+    return this.installLoaded(loaded, check.manifest.id, { origin: 'local', bytes: sourceBytes }, host);
+  }
+
+  /** A plugin that takes the place of another one stays disabled if the user had disabled it. */
+  private installLoaded(
+    loaded: MPlay3rPlugin,
+    id: string,
+    source: InstallPluginOptions['source'],
+    host: PluginHost,
+  ): Promise<InstalledPluginRecord> {
+    return host.install(loaded, { replace: true, source, ...(host.getPlugin(id) ? {} : { enable: true }) });
   }
 
   private async ensureRegistriesLoaded(): Promise<void> {

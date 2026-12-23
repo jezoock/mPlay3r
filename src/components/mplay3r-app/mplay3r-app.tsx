@@ -32,10 +32,12 @@ import type {
 } from '../../core';
 import { getDefaultPlatformBridge } from '../../core/desktop-bridge';
 import { PluginHost } from '../../plugins/host';
+import { createMemoryPluginStorage } from '../../plugins/storage';
 import type {
   InstalledPluginRecord,
   MPlay3rPlugin,
   PluginDisposer,
+  PluginHostAdapter,
   RegisteredPluginSlot,
   RegisteredPluginTheme,
   TrackMetadataPatch,
@@ -294,6 +296,7 @@ export class MPlay3rApp {
       void this.notify(...this.pendingNotice);
     }
     this.observeWindowSize();
+    void this.pluginHost.restore();
   }
 
   async disconnectedCallback() {
@@ -1045,6 +1048,9 @@ export class MPlay3rApp {
     if (session === this.session) {
       this.joinMediaSession();
       this.observeWindowSize();
+      if (this.rendered) {
+        void this.pluginHost.restore();
+      }
     }
   }
 
@@ -1102,7 +1108,7 @@ export class MPlay3rApp {
     this.playlist.setShuffle(this.shuffle);
     this.playlist.setRepeat(this.repeat);
 
-    this.pluginHost = new PluginHost({
+    const adapter: PluginHostAdapter = {
       coreVersion: CORE_VERSION,
       getPlayerTarget: () => `#${this.playerId}`,
       getState: () => this.createSnapshot(),
@@ -1128,7 +1134,8 @@ export class MPlay3rApp {
       getAudioAnalyser: () => this.getAudioAnalyser(),
       getAudioContext: () => this.getAudioContext(),
       notify: (message, variant) => this.notify(message, variant),
-    });
+    };
+    this.pluginHost = new PluginHost(adapter, this.persist ? undefined : createMemoryPluginStorage(), { bundles: this.persist });
     this.unsubscribePluginHost = this.pluginHost.subscribe(() => this.syncPluginViews());
   }
 

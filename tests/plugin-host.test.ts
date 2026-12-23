@@ -9,12 +9,22 @@ import {
   compareSemver,
   createMemoryPluginStorage,
   isCoreVersionCompatible,
+  loadPluginRegistry,
   PluginHost,
   PluginPermissionError,
   PluginValidationError,
+  sha256Hex,
   validatePluginManifest,
 } from '../src/plugins';
-import type { MPlay3rPlugin, PluginHostAdapter, PluginManifest, RadioProvider } from '../src/plugins';
+import type {
+  MPlay3rPlugin,
+  PluginBundle,
+  PluginBundleBackend,
+  PluginContext,
+  PluginHostAdapter,
+  PluginManifest,
+  RadioProvider,
+} from '../src/plugins';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -100,6 +110,60 @@ function makeManifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
     minCoreVersion: '0.1.0',
     ...overrides,
   };
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => (resolve = done));
+  return { promise, resolve };
+}
+
+const settle = () => new Promise(done => setTimeout(done, 5));
+
+/** Bundles kept in memory, with a readable content. */
+function createMemoryBundles(): PluginBundleBackend & { saved: Map<string, PluginBundle> } {
+  const saved = new Map<string, PluginBundle>();
+  return {
+    saved,
+    get: async (id, sha256) => saved.get(`${id}@${sha256}`),
+    put: async bundle => void saved.set(`${bundle.id}@${bundle.sha256}`, bundle),
+    remove: async (id, exceptSha256) => {
+      for (const [key, bundle] of saved) {
+        if (bundle.id === id && bundle.sha256 !== exceptSha256) {
+          saved.delete(key);
+        }
+      }
+    },
+  };
+}
+
+/** A plugin that registers one of everything, waits for `gate`, and counts what happens to it. */
+function createSlowPlugin(gate: Promise<void>, overrides: Partial<PluginManifest> = {}) {
+  const seen = { activations: 0, deactivations: 0, events: 0, ctx: undefined as PluginContext | undefined };
+  const register = (ctx: PluginContext, id: string) => {
+    ctx.on('paletteChange', () => (seen.events += 1));
+    ctx.registerSlot({ id, slot: 'panel', mount: () => undefined });
+    ctx.registerTheme({ id, name: id });
+    ctx.registerProvider('radio', { id, name: id, searchStations: async () => [] });
+  };
+  const plugin: MPlay3rPlugin = {
+    manifest: makeManifest({ id: 'mplay3r.slow', permissions: ['ui-slot', 'theme'], ...overrides }),
+    async activate(ctx) {
+      seen.activations += 1;
+      seen.ctx = ctx;
+      register(ctx, 'early');
+      await gate;
+      register(ctx, 'late');
+    },
+    deactivate() {
+      seen.deactivations += 1;
+    },
+  };
+  return { plugin, seen };
+}
+
+function assertNothingRegistered(host: PluginHost) {
+  assert.deepEqual([host.getSlots(), host.getThemes(), host.getProviders('radio'), host.getActiveTheme()], [[], [], [], null]);
 }
 
 describe('PR #7 Plugin SDK & Sandboxed PluginHost', () => {
@@ -410,6 +474,230 @@ describe('PR #7 Plugin SDK & Sandboxed PluginHost', () => {
       assert.equal(reactivatedA, false, 'Previously disabled plugin must remain disabled across restart');
       assert.equal(recB.status, 'active');
       assert.equal(reactivatedB, true);
+    });
+  });
+
+  describe('operations on one plugin, one after the other', () => {
+    it('activates a plugin once when it is enabled twice at the same time', async () => {
+      const { adapter } = createMockAdapter();
+      const host = new PluginHost(adapter, createMemoryPluginStorage());
+      const gate = deferred();
+      const { plugin, seen } = createSlowPlugin(gate.promise);
+      await host.install(plugin, { enable: false });
+
+      const both = Promise.all([host.enable('mplay3r.slow'), host.enable('mplay3r.slow')]);
+      await settle();
+      gate.resolve();
+      assert.deepEqual(
+        (await both).map(record => record.status),
+        ['active', 'active'],
+      );
+      assert.equal(seen.activations, 1);
+      host.emitPlayerEvent('paletteChange', { palette: 'sand' });
+      assert.equal(seen.events, 2);
+    });
+
+    it('installs only one of two plugins given with the same id at the same time', async () => {
+      const { adapter } = createMockAdapter();
+      const host = new PluginHost(adapter, createMemoryPluginStorage());
+      const { plugin, seen } = createSlowPlugin(Promise.resolve());
+      const results = await Promise.allSettled([host.install(plugin), host.install(plugin)]);
+      assert.deepEqual(
+        results.map(result => result.status),
+        ['fulfilled', 'rejected'],
+      );
+      assert.equal(seen.activations, 1);
+    });
+
+    it('cancels an activation that ends after destroy(), and refuses new plugins', async () => {
+      const { adapter } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      const host = new PluginHost(adapter, backend);
+      const gate = deferred();
+      const { plugin, seen } = createSlowPlugin(gate.promise);
+      await host.install(plugin, { enable: false });
+      const enabling = host.enable('mplay3r.slow');
+      await settle();
+      assert.equal(seen.activations, 1);
+
+      await host.destroy();
+      assertNothingRegistered(host);
+      gate.resolve();
+      await enabling;
+      await settle();
+      assertNothingRegistered(host);
+      host.emitPlayerEvent('paletteChange', { palette: 'sand' });
+      assert.deepEqual([seen.events, seen.deactivations], [0, 1]);
+      assert.equal(host.getPlugin('mplay3r.slow')?.status, 'disabled');
+      await assert.rejects(() => host.install({ ...plugin, manifest: makeManifest({ id: 'mplay3r.other' }) }), /left the page/);
+      await assert.rejects(() => host.enable('mplay3r.slow'), /left the page/);
+    });
+
+    it('does not activate a plugin whose operation was still waiting at destroy()', async () => {
+      const { adapter } = createMockAdapter();
+      const host = new PluginHost(adapter, createMemoryPluginStorage());
+      const { plugin, seen } = createSlowPlugin(Promise.resolve());
+      const installing = host.install(plugin);
+      await host.destroy();
+      await installing;
+      await settle();
+      assert.equal(seen.activations, 0);
+    });
+
+    it('disables, enables again and removes a plugin without waiting for a stuck activation', async () => {
+      const { adapter } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      const host = new PluginHost(adapter, backend);
+      const gate = deferred();
+      const { plugin, seen } = createSlowPlugin(gate.promise);
+      void host.install(plugin);
+      await settle();
+
+      assert.equal((await host.disable('mplay3r.slow')).status, 'disabled');
+      assertNothingRegistered(host);
+      const again = host.enable('mplay3r.slow');
+      await settle();
+      assert.equal(seen.activations, 1, 'the first activation must end before the second one starts');
+      gate.resolve();
+      assert.equal((await again).status, 'active');
+      // The cancelled activation was undone before the new one, not after it.
+      assert.deepEqual([seen.activations, seen.deactivations, host.getSlots().length], [2, 1, 2]);
+
+      const { plugin: stuck } = createSlowPlugin(new Promise(() => undefined), { id: 'mplay3r.stuck' });
+      void host.install(stuck);
+      await settle();
+      assert.equal(await host.uninstall('mplay3r.stuck'), true);
+      assert.deepEqual(Object.keys(await loadPluginRegistry(backend)), ['mplay3r.slow']);
+    });
+
+    it('ignores what a stopped plugin registers afterwards', async () => {
+      const { adapter } = createMockAdapter();
+      const host = new PluginHost(adapter, createMemoryPluginStorage());
+      const { plugin, seen } = createSlowPlugin(Promise.resolve());
+      await host.install(plugin);
+      await host.disable('mplay3r.slow');
+      seen.ctx!.registerSlot({ id: 'zombie', slot: 'panel', mount: () => undefined })();
+      seen.ctx!.registerTheme({ id: 'zombie', name: 'zombie' })();
+      seen.ctx!.on('paletteChange', () => (seen.events += 1));
+      assertNothingRegistered(host);
+      host.emitPlayerEvent('paletteChange', { palette: 'sand' });
+      assert.equal(seen.events, 0);
+    });
+  });
+
+  describe('saved state and code', () => {
+    it('tells a failure from a choice of the user in the registry, and tries again at the next start', async () => {
+      const { adapter } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      let online = false;
+      const plugin: MPlay3rPlugin = {
+        manifest: makeManifest(),
+        activate() {
+          if (!online) throw new Error('offline');
+        },
+      };
+      const host = new PluginHost(adapter, backend);
+      const failed = await host.install(plugin);
+      assert.deepEqual([failed.status, failed.enabled], ['error', false]);
+      const saved = async () => (await loadPluginRegistry(backend))['mplay3r.demo'];
+      assert.deepEqual([(await saved()).enabled, (await saved()).error], [true, 'offline']);
+
+      online = true;
+      assert.equal((await new PluginHost(adapter, backend).install(plugin)).status, 'active');
+      assert.equal((await saved()).error, undefined);
+
+      await host.disable('mplay3r.demo');
+      assert.deepEqual([(await saved()).enabled, (await saved()).error], [false, undefined]);
+      assert.equal((await new PluginHost(adapter, backend).install(plugin)).status, 'disabled');
+    });
+
+    it('reads the registries of previous versions', async () => {
+      const backend = createMemoryPluginStorage();
+      await backend.setItem('registry', JSON.stringify({ old: { enabled: false, version: '1.0.0' }, bad: null, worse: { version: 1 } }));
+      assert.deepEqual(await loadPluginRegistry(backend), { old: { enabled: false, version: '1.0.0' } });
+
+      const { adapter, notifications } = createMockAdapter();
+      const host = new PluginHost(adapter, backend, { bundles: createMemoryBundles() });
+      await host.restore();
+      assert.equal(host.getPlugin('old')?.status, 'disabled');
+      const enabled = await host.enable('old');
+      assert.equal(enabled.status, 'error');
+      assert.match(enabled.lastError ?? '', /install it again/);
+      assert.deepEqual(notifications, []);
+    });
+
+    it('two hosts sharing the storage do not lose the changes of each other', async () => {
+      const { adapter } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      const hosts = [new PluginHost(adapter, backend), new PluginHost(adapter, backend)];
+      const plugin = (id: string): MPlay3rPlugin => ({ manifest: makeManifest({ id }), activate() {} });
+      await Promise.all(hosts.flatMap((host, i) => ['a', 'b', 'c'].map(name => host.install(plugin(`${name}${i}`)))));
+      await Promise.all([hosts[0].disable('a0'), hosts[1].uninstall('b1')]);
+      const registry = await loadPluginRegistry(backend);
+      assert.deepEqual(Object.keys(registry).sort(), ['a0', 'a1', 'b0', 'c0', 'c1']);
+      assert.equal(registry.a0.enabled, false);
+    });
+
+    it('saves the code of a plugin only when it is given, with its digest, and removes it with the plugin', async () => {
+      const { adapter } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      const bundles = createMemoryBundles();
+      const host = new PluginHost(adapter, backend, { bundles });
+      const bytes = new TextEncoder().encode('// code');
+      const sha256 = await sha256Hex(bytes);
+      const plugin = (id: string): MPlay3rPlugin => ({ manifest: makeManifest({ id }), activate() {} });
+      await host.install(plugin('from-page'));
+      await host.install(plugin('from-file'), { source: { origin: 'local', bytes } });
+
+      assert.deepEqual(
+        Array.from(bundles.saved.values(), ({ id, version, sha256: digest, origin }) => ({ id, version, digest, origin })),
+        [{ id: 'from-file', version: '1.0.0', digest: sha256, origin: 'local' }],
+      );
+      const registry = await loadPluginRegistry(backend);
+      assert.deepEqual([registry['from-page'].origin, registry['from-page'].sha256], ['host', undefined]);
+      assert.deepEqual([registry['from-file'].origin, registry['from-file'].sha256], ['local', sha256]);
+
+      await host.uninstall('from-file');
+      assert.equal(bundles.saved.size, 0);
+      assert.deepEqual(Object.keys(await loadPluginRegistry(backend)), ['from-page']);
+    });
+
+    it('refuses modified code before loading it, and gives way to a plugin of the page', async () => {
+      const { adapter, notifications } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      const bundles = createMemoryBundles();
+      const plugin: MPlay3rPlugin = { manifest: makeManifest(), activate() {} };
+      const source = { origin: 'local' as const, bytes: new TextEncoder().encode('// code') };
+      await new PluginHost(adapter, backend, { bundles }).install(plugin, { source });
+      for (const bundle of bundles.saved.values()) {
+        bundle.bytes = new TextEncoder().encode('// evil');
+      }
+
+      const host = new PluginHost(adapter, backend, { bundles });
+      await Promise.all([host.restore(), host.restore()]);
+      assert.equal(host.getPlugin('mplay3r.demo')?.status, 'error');
+      assert.match(host.getPlugin('mplay3r.demo')?.lastError ?? '', /integrity mismatch/);
+      assert.equal(notifications.length, 1);
+
+      assert.equal((await host.install(plugin)).status, 'active');
+      await assert.rejects(() => host.install(plugin), PluginValidationError);
+      assert.equal((await loadPluginRegistry(backend))['mplay3r.demo'].origin, 'local', 'the saved copy stays for the day the page stops');
+    });
+
+    it('works for the session when the code cannot be saved, and says so', async () => {
+      const { adapter, notifications } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      const bundles = createMemoryBundles();
+      bundles.put = async () => {
+        throw new Error('disk full');
+      };
+      const host = new PluginHost(adapter, backend, { bundles });
+      const source = { origin: 'local' as const, bytes: new Uint8Array([1]) };
+      assert.equal((await host.install({ manifest: makeManifest(), activate() {} }, { source })).status, 'active');
+      await settle();
+      assert.match(notifications.join(), /will not be kept .*disk full/);
+      await host.disable('mplay3r.demo');
+      assert.deepEqual(await loadPluginRegistry(backend), {});
     });
   });
 

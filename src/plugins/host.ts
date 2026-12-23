@@ -1,5 +1,5 @@
-import { createDefaultPluginStorage, createScopedPluginStorage, loadPluginRegistry, savePluginRegistry } from './storage';
-import type { PersistedPluginRegistry, PluginStorageBackend } from './storage';
+import { createDefaultPluginStorage, createScopedPluginStorage, loadPluginRegistry, updatePluginRegistry } from './storage';
+import type { PersistedPluginEntry, PluginOrigin, PluginStorageBackend } from './storage';
 import { PluginPermissionError, PluginValidationError } from './types';
 import type {
   InstalledPluginRecord,
@@ -23,17 +23,72 @@ import type {
 } from './types';
 import { isCoreVersionCompatible, validatePluginManifest } from './validation';
 
-interface ManagedPluginEntry {
-  plugin: MPlay3rPlugin;
-  record: InstalledPluginRecord;
+/** What one activation of a plugin has registered. Once closed, it accepts nothing more. */
+interface PluginActivation {
   disposers: Set<PluginDisposer>;
+  closed: boolean;
 }
+
+interface ManagedPluginEntry {
+  /** Absent as long as the code of a saved plugin is not needed. */
+  plugin?: MPlay3rPlugin;
+  record: InstalledPluginRecord;
+  activation?: PluginActivation;
+  /** The choice of the user, which a failure does not change (unlike `record.enabled`). */
+  wanted: boolean;
+  /** Brought back by `restore()`: gives way to a plugin of the page. */
+  restored?: boolean;
+  /** Provided by the page: its state is saved, never its code. */
+  fromPage?: boolean;
+}
+
+/** The operations of one plugin id, which run one after the other. */
+interface PluginLane {
+  tail: Promise<unknown>;
+  /** Counts the requests to stop the plugin: an activation asked before the last one is void. */
+  stops: number;
+  abandon?: () => void;
+}
+
+/** Tells whether nothing has asked to stop the plugin since the operation was requested. */
+type StillWanted = () => boolean;
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 type ChangeListener = () => void;
 
 export interface InstallPluginOptions {
   /** Override whether to activate on install (defaults to persisted state if known, else `true`). */
   enable?: boolean;
+  /**
+   * Takes the place of an installed plugin of the same id, enabled or disabled like it. If the new one does not start, the
+   * old one comes back and the installation fails.
+   */
+  replace?: boolean;
+  /** The code of the plugin, kept for the next start. Without it, the page provides the plugin at each start. */
+  source?: { origin: Exclude<PluginOrigin, 'host'>; bytes: Uint8Array };
+}
+
+/** Saved code of one version of a plugin. */
+export interface PluginBundle {
+  id: string;
+  version: string;
+  sha256: string;
+  origin?: PluginOrigin;
+  bytes: Uint8Array;
+}
+
+/** Where the code of the installed plugins is kept. */
+export interface PluginBundleBackend {
+  get(id: string, sha256: string): Promise<PluginBundle | undefined>;
+  put(bundle: PluginBundle): Promise<void>;
+  /** Removes every version of a plugin, but the one given. */
+  remove(id: string, exceptSha256?: string): Promise<void>;
+}
+
+export interface PluginHostOptions {
+  /** Keeps the code of the installed plugins for the next start: `true` for IndexedDB. Off by default. */
+  bundles?: PluginBundleBackend | boolean;
 }
 
 /**
@@ -42,6 +97,9 @@ export interface InstallPluginOptions {
  * Enforces declarative manifest validation, semver compatibility, least-privilege permissions,
  * automatic disposer cleanup on disable/uninstall, and strict error isolation so a faulty
  * plugin can never crash mPlay3r or interfere with sibling plugins.
+ *
+ * Operations on one plugin run one after the other. Asking to stop a plugin does not wait for the end of its activation,
+ * which is then cancelled: it may never come.
  */
 export class PluginHost {
   private readonly adapter: PluginHostAdapter;
@@ -67,12 +125,25 @@ export class PluginHost {
     'media-source': new Map(),
   };
   private readonly changeListeners = new Set<ChangeListener>();
+  private readonly lanes = new Map<string, PluginLane>();
+  /** Activations still running, so that a plugin is never activated twice at the same time. */
+  private readonly unfinished = new WeakMap<MPlay3rPlugin, Promise<unknown>>();
+  /** Ids the page has provided, maybe before the saved plugins are back: those are not restored. */
+  private readonly pageIds = new Set<string>();
+  private readonly bundles: PluginBundleBackend | boolean;
+  private readonly failedRestores: string[] = [];
+  private restoring?: Promise<void>;
+  private destroyed = false;
   private activeThemeKey: string | null = null;
-  private persistedRegistry: PersistedPluginRegistry | null = null;
 
-  constructor(adapter: PluginHostAdapter, storageBackend: PluginStorageBackend = createDefaultPluginStorage()) {
+  constructor(
+    adapter: PluginHostAdapter,
+    storageBackend: PluginStorageBackend = createDefaultPluginStorage(),
+    options: PluginHostOptions = {},
+  ) {
     this.adapter = adapter;
     this.storageBackend = storageBackend;
+    this.bundles = options.bundles ?? false;
   }
 
   /** Subscribes to host registry, slot, theme, or provider changes (used by `<mplay3r-app>` to re-render). */
@@ -85,136 +156,129 @@ export class PluginHost {
 
   /** Installs and validates a plugin, optionally activating it right away. */
   async install(plugin: MPlay3rPlugin, options: InstallPluginOptions = {}): Promise<InstalledPluginRecord> {
-    if (!plugin || typeof plugin.activate !== 'function') {
-      throw new PluginValidationError(['Plugin must expose an activate(ctx) function']);
+    const manifest = this.checkPlugin(plugin);
+    const { id } = manifest;
+    const { source } = options;
+    this.assertAlive();
+    if (!source) {
+      this.pageIds.add(id);
+    }
+    if (options.replace || this.entries.get(id)?.restored) {
+      this.interrupt(id);
     }
 
-    const validation = validatePluginManifest(plugin.manifest);
-    if (!validation.valid || !validation.manifest) {
-      throw new PluginValidationError(validation.errors);
-    }
+    return this.enqueue(id, async stillWanted => {
+      const previous = this.entries.get(id);
+      if (previous && !options.replace && !previous.restored) {
+        throw new PluginValidationError([`Plugin "${id}" is already installed`]);
+      }
+      const saved = (await loadPluginRegistry(this.storageBackend))[id];
+      const wanted = options.enable ?? previous?.wanted ?? saved?.enabled ?? true;
+      const canGoBack = options.replace && previous?.wanted && previous.record.status !== 'error';
+      if (previous) {
+        await this.stop(previous);
+      }
 
-    const manifest = validation.manifest;
-    if (!isCoreVersionCompatible(manifest.minCoreVersion, this.adapter.coreVersion)) {
-      throw new PluginValidationError([
-        `Plugin "${manifest.id}" requires mPlay3r >= ${manifest.minCoreVersion} (current: ${this.adapter.coreVersion})`,
-      ]);
-    }
+      const entry: ManagedPluginEntry = {
+        plugin,
+        record: { manifest, status: wanted ? 'installed' : 'disabled', enabled: wanted },
+        wanted,
+        fromPage: !source || !this.bundles,
+      };
+      this.entries.set(id, entry);
+      this.notifyChange();
+      if (wanted) {
+        await this.activate(entry, stillWanted);
+      }
+      const { lastError } = entry.record;
+      if (entry.record.status === 'error' && previous && canGoBack) {
+        this.entries.set(id, previous);
+        await this.activate(previous, stillWanted);
+        this.notifyChange();
+        throw new Error(
+          `"${manifest.name}" v${manifest.version} did not start (${lastError}): v${previous.record.manifest.version} was kept.`,
+        );
+      }
 
-    if (this.entries.has(manifest.id)) {
-      throw new PluginValidationError([`Plugin "${manifest.id}" is already installed`]);
-    }
-
-    const registry = await this.ensurePersistedRegistry();
-    const shouldEnable = options.enable !== undefined ? options.enable : (registry[manifest.id]?.enabled ?? true);
-
-    const record: InstalledPluginRecord = {
-      manifest,
-      status: shouldEnable ? 'installed' : 'disabled',
-      enabled: shouldEnable,
-    };
-
-    this.entries.set(manifest.id, {
-      plugin,
-      record,
-      disposers: new Set(),
+      this.notifyChange();
+      if (source && this.bundles) {
+        await this.saveCode(manifest, source, { enabled: wanted, error: lastError });
+      } else {
+        const { enable } = options;
+        await this.saveState(entry, { error: lastError, ...(enable === undefined ? {} : { enabled: enable }) });
+      }
+      return this.cloneRecord(entry.record);
     });
+  }
 
-    registry[manifest.id] = { enabled: shouldEnable, version: manifest.version };
-    await savePluginRegistry(this.storageBackend, registry);
-
-    if (shouldEnable) {
-      return this.enable(manifest.id);
-    }
-
-    this.notifyChange();
-    return this.cloneRecord(record);
+  /**
+   * Brings back the plugins installed from the Store or a file, once, after the player is displayed. Needs `bundles`.
+   * A plugin that cannot start is in error, without any effect on the others.
+   */
+  restore(): Promise<void> {
+    return (this.restoring ??= this.bundles && !this.destroyed ? this.restoreSaved() : Promise.resolve());
   }
 
   /** Activates an installed plugin with a fresh permission-gated context. Errors are isolated per plugin. */
   async enable(pluginId: string): Promise<InstalledPluginRecord> {
-    const entry = this.entries.get(pluginId);
-    if (!entry) {
-      throw new Error(`Plugin "${pluginId}" is not installed.`);
-    }
-    if (entry.record.status === 'active') {
+    this.assertAlive();
+    return this.enqueue(pluginId, async stillWanted => {
+      const entry = this.getEntry(pluginId);
+      if (entry.record.status !== 'active') {
+        entry.wanted = true;
+        await this.activate(entry, stillWanted);
+        this.notifyChange();
+        if (stillWanted()) {
+          await this.saveState(entry, { enabled: true, error: entry.record.lastError });
+        }
+      }
       return this.cloneRecord(entry.record);
-    }
-
-    const ctx = this.createContext(entry);
-    try {
-      await entry.plugin.activate(ctx);
-      entry.record.status = 'active';
-      entry.record.enabled = true;
-      entry.record.lastError = undefined;
-    } catch (error) {
-      this.runDisposers(entry);
-      entry.record.status = 'error';
-      entry.record.enabled = false;
-      entry.record.lastError = error instanceof Error ? error.message : String(error);
-    }
-
-    const registry = await this.ensurePersistedRegistry();
-    registry[pluginId] = {
-      enabled: entry.record.enabled,
-      version: entry.record.manifest.version,
-    };
-    await savePluginRegistry(this.storageBackend, registry);
-
-    this.notifyChange();
-    return this.cloneRecord(entry.record);
+    });
   }
 
   /** Deactivates a plugin and unconditionally releases all its listeners, UI slots, themes, and providers. */
   async disable(pluginId: string): Promise<InstalledPluginRecord> {
-    const entry = this.entries.get(pluginId);
-    if (!entry) {
-      throw new Error(`Plugin "${pluginId}" is not installed.`);
-    }
-
-    if (entry.record.status === 'active') {
-      try {
-        await entry.plugin.deactivate?.();
-      } catch (error) {
-        entry.record.lastError = error instanceof Error ? error.message : String(error);
-      }
-    }
-
-    this.runDisposers(entry);
-    entry.record.status = 'disabled';
-    entry.record.enabled = false;
-
-    const registry = await this.ensurePersistedRegistry();
-    registry[pluginId] = {
-      enabled: false,
-      version: entry.record.manifest.version,
-    };
-    await savePluginRegistry(this.storageBackend, registry);
-
-    this.notifyChange();
-    return this.cloneRecord(entry.record);
+    this.interrupt(pluginId);
+    return this.enqueue(pluginId, async () => {
+      const entry = this.getEntry(pluginId);
+      entry.record.lastError = undefined;
+      await this.stop(entry);
+      entry.record.status = 'disabled';
+      entry.record.enabled = false;
+      entry.wanted = false;
+      this.notifyChange();
+      await this.saveState(entry, { enabled: false, error: undefined });
+      return this.cloneRecord(entry.record);
+    });
   }
 
-  /** Deactivates and completely removes a plugin from the host and persisted registry. */
+  /** Deactivates and completely removes a plugin from the host and persisted registry, with its saved code. */
   async uninstall(pluginId: string): Promise<boolean> {
-    const entry = this.entries.get(pluginId);
-    if (!entry) {
-      return false;
-    }
+    this.interrupt(pluginId);
+    return this.enqueue(pluginId, async () => {
+      const entry = this.entries.get(pluginId);
+      if (!entry) {
+        return false;
+      }
+      await this.stop(entry);
+      this.entries.delete(pluginId);
+      this.notifyChange();
 
-    if (entry.record.status === 'active') {
-      await this.disable(pluginId);
-    } else {
-      this.runDisposers(entry);
-    }
-
-    this.entries.delete(pluginId);
-    const registry = await this.ensurePersistedRegistry();
-    delete registry[pluginId];
-    await savePluginRegistry(this.storageBackend, registry);
-
-    this.notifyChange();
-    return true;
+      let hasCode = false;
+      await updatePluginRegistry(this.storageBackend, registry => {
+        hasCode = Boolean(registry[pluginId]?.sha256);
+        delete registry[pluginId];
+      });
+      if (hasCode && this.bundles) {
+        try {
+          const { cache, bundles } = await this.openCache();
+          await cache.prunePluginBundles(this.storageBackend, bundles, pluginId);
+        } catch {
+          // Code without a registry entry never runs, and the next installation of the plugin clears it.
+        }
+      }
+      return true;
+    });
   }
 
   /** Dispatches a player event to every subscribed plugin, isolating listener errors individually. */
@@ -266,30 +330,259 @@ export class PluginHost {
     return Array.from(this.providers[kind].values(), item => item.provider);
   }
 
-  /** Cleanly disables all active plugins when the host player unmounts. */
+  /** Cleanly disables all active plugins when the host player unmounts. Their saved state does not change. */
   async destroy(): Promise<void> {
-    const activeIds = Array.from(this.entries.values())
-      .filter(entry => entry.record.status === 'active')
-      .map(entry => entry.record.manifest.id);
-
-    for (const id of activeIds) {
-      const entry = this.entries.get(id);
-      if (!entry) continue;
-      try {
-        await entry.plugin.deactivate?.();
-      } catch {
-        // Ignore teardown failures on host destruction.
-      }
-      this.runDisposers(entry);
-      entry.record.status = 'disabled';
-    }
+    this.destroyed = true;
     this.changeListeners.clear();
+    for (const id of this.lanes.keys()) {
+      this.interrupt(id);
+    }
+    await Promise.all(
+      Array.from(this.entries.values(), async entry => {
+        await this.stop(entry);
+        entry.record.status = 'disabled';
+      }),
+    );
   }
 
-  private createContext(entry: ManagedPluginEntry): PluginContext {
+  private assertAlive(): void {
+    if (this.destroyed) {
+      throw new Error('This player has left the page.');
+    }
+  }
+
+  private getEntry(pluginId: string): ManagedPluginEntry {
+    const entry = this.entries.get(pluginId);
+    if (!entry) {
+      throw new Error(`Plugin "${pluginId}" is not installed.`);
+    }
+    return entry;
+  }
+
+  /** Validates a plugin before anything of it runs in the player, and returns its clean manifest. */
+  private checkPlugin(plugin: MPlay3rPlugin): PluginManifest {
+    if (!plugin || typeof plugin.activate !== 'function') {
+      throw new PluginValidationError(['Plugin must expose an activate(ctx) function']);
+    }
+    const { manifest, errors } = validatePluginManifest(plugin.manifest);
+    if (!manifest) {
+      throw new PluginValidationError(errors);
+    }
+    if (!isCoreVersionCompatible(manifest.minCoreVersion, this.adapter.coreVersion)) {
+      throw new PluginValidationError([
+        `Plugin "${manifest.id}" requires mPlay3r >= ${manifest.minCoreVersion} (current: ${this.adapter.coreVersion})`,
+      ]);
+    }
+    return manifest;
+  }
+
+  private getLane(pluginId: string): PluginLane {
+    let lane = this.lanes.get(pluginId);
+    if (!lane) {
+      lane = { tail: Promise.resolve(), stops: 0 };
+      this.lanes.set(pluginId, lane);
+    }
+    return lane;
+  }
+
+  /** Runs an operation once the previous ones on the same plugin are over. */
+  private enqueue<T>(pluginId: string, operation: (stillWanted: StillWanted) => Promise<T>): Promise<T> {
+    const lane = this.getLane(pluginId);
+    const { stops } = lane;
+    const result = lane.tail.then(() => operation(() => lane.stops === stops));
+    lane.tail = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Cancels the activations of a plugin asked until now, without waiting for them. */
+  private interrupt(pluginId: string): void {
+    const lane = this.getLane(pluginId);
+    lane.stops += 1;
+    lane.abandon?.();
+  }
+
+  /** Activates a plugin, after loading its saved code if needed. Never fails: the outcome is in the record. */
+  private async activate(entry: ManagedPluginEntry, stillWanted: StillWanted, atStartup = false): Promise<void> {
+    if (!stillWanted()) {
+      return;
+    }
+    const { record } = entry;
+    const { id } = record.manifest;
+    const lane = this.getLane(id);
+    const activation: PluginActivation = { disposers: new Set(), closed: false };
+    entry.activation = activation;
+    const abandoned = new Promise<boolean>(resolve => {
+      lane.abandon = () => {
+        activation.closed = true;
+        resolve(false);
+      };
+    });
+
+    /** Resolves to whether the plugin is active; undoes an activation that ends too late. */
+    const start = async (): Promise<boolean> => {
+      if (!entry.plugin) {
+        const { cache, bundles } = await this.openCache();
+        const plugin = await cache.loadSavedPlugin(this.storageBackend, bundles, id);
+        const manifest = this.checkPlugin(plugin);
+        if (manifest.id !== id) {
+          throw new Error(`The saved code of "${id}" is that of "${manifest.id}".`);
+        }
+        // The permissions are those of the verified code.
+        record.manifest = manifest;
+        entry.plugin = plugin;
+      }
+      const { plugin } = entry;
+      await this.unfinished.get(plugin);
+      if (activation.closed) {
+        return false;
+      }
+      await plugin.activate(this.createContext(record.manifest, activation, atStartup));
+      if (activation.closed) {
+        await plugin.deactivate?.();
+        return false;
+      }
+      return true;
+    };
+
+    const work = start();
+    try {
+      if (await Promise.race([work, abandoned])) {
+        record.status = 'active';
+        record.enabled = true;
+        record.lastError = undefined;
+        if (this.destroyed) {
+          await this.stop(entry);
+          record.status = 'disabled';
+        }
+      } else {
+        this.release(entry);
+        if (entry.plugin) {
+          this.unfinished.set(
+            entry.plugin,
+            work.catch(() => undefined),
+          );
+        }
+      }
+    } catch (error) {
+      this.release(entry);
+      record.status = 'error';
+      record.enabled = false;
+      record.lastError = errorText(error);
+    } finally {
+      lane.abandon = undefined;
+    }
+  }
+
+  /** Deactivates a plugin if it is active, and frees all it has registered. */
+  private async stop(entry: ManagedPluginEntry): Promise<void> {
+    if (entry.record.status === 'active') {
+      entry.record.status = 'installed';
+      try {
+        await entry.plugin?.deactivate?.();
+      } catch (error) {
+        entry.record.lastError = errorText(error);
+      }
+    }
+    this.release(entry);
+  }
+
+  private async restoreSaved(): Promise<void> {
+    const registry = Object.entries(await loadPluginRegistry(this.storageBackend)).filter(([, saved]) => saved.origin !== 'host');
+    if (registry.length === 0) {
+      return;
+    }
+    const nextFrame = globalThis.requestAnimationFrame;
+    if (nextFrame) {
+      // Lets the browser display the player first. The delay is for hidden pages, which have no frames.
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 1000);
+        nextFrame(() => setTimeout(resolve));
+      });
+    }
+    await Promise.all(
+      registry.map(([id, saved]) =>
+        this.enqueue(id, stillWanted => this.restorePlugin(id, saved, stillWanted)).catch(() => {
+          // One plugin never prevents the others from starting.
+        }),
+      ),
+    );
+  }
+
+  private async restorePlugin(id: string, saved: PersistedPluginEntry, stillWanted: StillWanted): Promise<void> {
+    if (this.destroyed || this.pageIds.has(id) || this.entries.has(id)) {
+      return;
+    }
+    const { enabled, version } = saved;
+    const manifest = saved.manifest ?? { id, name: id, version, description: 'Saved plugin', category: 'source', permissions: [] };
+    const entry: ManagedPluginEntry = {
+      record: { manifest, status: enabled ? 'installed' : 'disabled', enabled },
+      wanted: enabled,
+      restored: true,
+    };
+    this.entries.set(id, entry);
+    this.notifyChange();
+    if (enabled) {
+      await this.activate(entry, stillWanted, true);
+      this.notifyChange();
+    }
+    const { lastError } = entry.record;
+    if (!stillWanted() || !enabled) {
+      return;
+    }
+    if (lastError !== saved.error) {
+      await this.saveState(entry, { error: lastError });
+    }
+    // Plugins of the previous format may come from the page, which provides them a little later.
+    if (lastError && saved.sha256) {
+      this.failedRestores.push(manifest.name);
+      const names = this.failedRestores.join(', ');
+      await this.adapter.notify(`Unable to start ${names}: ${this.failedRestores.length > 1 ? 'see the Store' : lastError}`, 'warning');
+    }
+  }
+
+  private async openCache() {
+    const cache = await import('./bundle-cache');
+    return { cache, bundles: typeof this.bundles === 'object' ? this.bundles : cache.indexedDbBundles };
+  }
+
+  /** Saves an installed plugin with its code. A failure is only shown: the plugin works until the next start. */
+  private async saveCode(
+    manifest: PluginManifest,
+    source: NonNullable<InstallPluginOptions['source']>,
+    state: Pick<PersistedPluginEntry, 'enabled' | 'error'>,
+  ): Promise<void> {
+    try {
+      const { cache, bundles } = await this.openCache();
+      const entry = { ...state, version: manifest.version, origin: source.origin };
+      await cache.savePluginBundle(this.storageBackend, bundles, manifest, source.bytes, entry);
+    } catch (error) {
+      // After the message of the installation itself, which would hide this one.
+      setTimeout(() => {
+        void this.adapter.notify(
+          `"${manifest.name}" v${manifest.version} will not be kept after this session: ${errorText(error)}`,
+          'warning',
+        );
+      });
+    }
+  }
+
+  /** Changes the saved state of a plugin, unless it was removed meanwhile from another player or tab. */
+  private saveState(entry: ManagedPluginEntry, state: Partial<PersistedPluginEntry>): Promise<void> {
+    const { id, version } = entry.record.manifest;
+    return updatePluginRegistry(this.storageBackend, registry => {
+      const saved = registry[id];
+      if (saved?.sha256 || (saved && !entry.fromPage)) {
+        registry[id] = { ...saved, ...state };
+      } else if (entry.fromPage) {
+        registry[id] = { enabled: saved?.enabled ?? entry.wanted, version, origin: 'host', ...state };
+      }
+    });
+  }
+
+  private createContext(declared: PluginManifest, activation: PluginActivation, atStartup: boolean): PluginContext {
     const manifest: Readonly<PluginManifest> = Object.freeze({
-      ...entry.record.manifest,
-      permissions: [...entry.record.manifest.permissions],
+      ...declared,
+      permissions: [...declared.permissions],
     });
     const pluginId = manifest.id;
     const permSet = new Set<PluginPermission>(manifest.permissions);
@@ -305,12 +598,14 @@ export class PluginHost {
       const wrapped: PluginDisposer = () => {
         if (called) return;
         called = true;
-        entry.disposers.delete(wrapped);
+        activation.disposers.delete(wrapped);
         disposer();
       };
-      entry.disposers.add(wrapped);
+      activation.disposers.add(wrapped);
       return wrapped;
     };
+    /** A plugin that was stopped registers nothing any more. */
+    const nothing: PluginDisposer = () => undefined;
 
     const playback: PluginPlaybackApi = {
       play: async () => {
@@ -379,6 +674,9 @@ export class PluginHost {
       storage,
       getState: () => this.adapter.getState(),
       on: <K extends keyof PluginEventMap>(event: K, listener: (payload: PluginEventMap[K]) => void): PluginDisposer => {
+        if (activation.closed) {
+          return nothing;
+        }
         const bucket = this.eventListeners[event];
         const token: PluginDisposer = () => {
           bucket.delete(token);
@@ -405,6 +703,9 @@ export class PluginHost {
       },
       registerSlot: (slot: PluginSlotDescriptor): PluginDisposer => {
         requirePerm('ui-slot');
+        if (activation.closed) {
+          return nothing;
+        }
         const key = `${pluginId}:${slot.id}`;
         this.slots.set(key, { ...slot, pluginId, key });
         this.notifyChange();
@@ -416,9 +717,17 @@ export class PluginHost {
       },
       registerTheme: (theme: PluginThemeDescriptor): PluginDisposer => {
         requirePerm('theme');
+        if (activation.closed) {
+          return nothing;
+        }
         const key = `${pluginId}:${theme.id}`;
         this.themes.set(key, { ...theme, pluginId });
-        this.activeThemeKey = key;
+        // Saved plugins start in any order: the theme of the last one installed is used.
+        const order = Array.from(this.entries.keys());
+        const active = this.getActiveTheme();
+        if (!atStartup || !active || order.indexOf(active.pluginId) <= order.indexOf(pluginId)) {
+          this.activeThemeKey = key;
+        }
         this.notifyChange();
         return track(() => {
           if (this.themes.delete(key)) {
@@ -430,6 +739,9 @@ export class PluginHost {
         });
       },
       registerProvider: <K extends PluginProviderKind>(kind: K, provider: PluginProviderTypeMap[K]): PluginDisposer => {
+        if (activation.closed) {
+          return nothing;
+        }
         const bucket = this.providers[kind];
         const key = `${pluginId}:${provider.id}`;
         bucket.set(key, { pluginId, provider });
@@ -445,22 +757,19 @@ export class PluginHost {
     };
   }
 
-  private runDisposers(entry: ManagedPluginEntry): void {
-    for (const dispose of Array.from(entry.disposers)) {
+  private release({ activation }: ManagedPluginEntry): void {
+    if (!activation) {
+      return;
+    }
+    activation.closed = true;
+    for (const dispose of Array.from(activation.disposers)) {
       try {
         dispose();
       } catch {
         // Never allow a faulty disposer to leak remaining resources.
       }
     }
-    entry.disposers.clear();
-  }
-
-  private async ensurePersistedRegistry(): Promise<PersistedPluginRegistry> {
-    if (!this.persistedRegistry) {
-      this.persistedRegistry = await loadPluginRegistry(this.storageBackend);
-    }
-    return this.persistedRegistry;
+    activation.disposers.clear();
   }
 
   private notifyChange(): void {

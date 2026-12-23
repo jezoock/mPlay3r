@@ -1,7 +1,9 @@
-import type { PluginStorage } from './types';
+import type { PluginManifest, PluginStorage } from './types';
+import { validatePluginManifest } from './validation';
 
 const STORAGE_PREFIX = 'mplay3r.plugins.v1.';
 const REGISTRY_KEY = 'registry';
+const LOCK_NAME = 'mplay3r-plugins';
 
 /** Pluggable persistence backend for plugin state and per-plugin scoped storage. */
 export interface PluginStorageBackend {
@@ -89,9 +91,21 @@ export function createDefaultPluginStorage(): PluginStorageBackend {
   };
 }
 
+/** Who provides the code of a plugin. `host` is the page itself: that code is never saved. */
+export type PluginOrigin = 'registry' | 'local' | 'host';
+
 export interface PersistedPluginEntry {
+  /** The choice of the user. A plugin that fails to start stays enabled, with an `error`. */
   enabled: boolean;
   version: string;
+  /** Absent from the entries written before plugins were saved with their code. */
+  origin?: PluginOrigin;
+  /** SHA-256 digest of the saved code, computed at installation. */
+  sha256?: string;
+  /** Describes the plugin until its code, the only reference for permissions, is loaded. */
+  manifest?: PluginManifest;
+  /** Why the plugin did not start the last time. */
+  error?: string;
 }
 
 export type PersistedPluginRegistry = Record<string, PersistedPluginEntry>;
@@ -108,10 +122,17 @@ export async function loadPluginRegistry(backend: PluginStorageBackend): Promise
     }
     const result: PersistedPluginRegistry = {};
     for (const [id, entry] of Object.entries(parsed as Record<string, unknown>)) {
-      if (entry && typeof entry === 'object' && typeof (entry as PersistedPluginEntry).enabled === 'boolean') {
+      const saved = entry as PersistedPluginEntry | null;
+      if (typeof saved?.enabled === 'boolean') {
+        const { origin, sha256, error } = saved;
+        const { manifest } = validatePluginManifest(saved.manifest);
         result[id] = {
-          enabled: (entry as PersistedPluginEntry).enabled,
-          version: typeof (entry as PersistedPluginEntry).version === 'string' ? (entry as PersistedPluginEntry).version : '0.0.0',
+          enabled: saved.enabled,
+          version: typeof saved.version === 'string' ? saved.version : '0.0.0',
+          ...(typeof origin === 'string' ? { origin } : {}),
+          ...(typeof sha256 === 'string' ? { sha256 } : {}),
+          ...(manifest?.id === id ? { manifest } : {}),
+          ...(typeof error === 'string' ? { error } : {}),
         };
       }
     }
@@ -127,6 +148,39 @@ export async function savePluginRegistry(backend: PluginStorageBackend, registry
   } catch {
     // Ignore storage quota errors cleanly.
   }
+}
+
+let lastTask: Promise<unknown> = Promise.resolve();
+
+/** Runs one task at a time on the saved plugins, among the players of the page and, with Web Locks, among tabs. */
+export function lockPluginStorage<T>(task: () => Promise<T>): Promise<T> {
+  const result = lastTask.then(async () => {
+    let started = false;
+    const run = () => {
+      started = true;
+      return task();
+    };
+    try {
+      return await (navigator.locks.request(LOCK_NAME, run) as Promise<T>);
+    } catch (error) {
+      if (started) {
+        throw error;
+      }
+      // Web Locks are missing or refused here.
+      return run();
+    }
+  });
+  lastTask = result.catch(() => undefined);
+  return result;
+}
+
+/** Changes the registry as it is now, so that changes made by another player or tab are kept. */
+export function updatePluginRegistry(backend: PluginStorageBackend, change: (registry: PersistedPluginRegistry) => void): Promise<void> {
+  return lockPluginStorage(async () => {
+    const registry = await loadPluginRegistry(backend);
+    change(registry);
+    await savePluginRegistry(backend, registry);
+  });
 }
 
 /** Creates a strictly namespaced storage view for a single plugin (`data:<pluginId>:<key>`). */

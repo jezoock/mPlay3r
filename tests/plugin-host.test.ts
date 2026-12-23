@@ -167,7 +167,7 @@ function assertNothingRegistered(host: PluginHost) {
   assert.deepEqual([host.getSlots(), host.getThemes(), host.getProviders('radio'), host.getActiveTheme()], [[], [], [], null]);
 }
 
-describe('PR #7 Plugin SDK & Sandboxed PluginHost', () => {
+describe('PR #7 Plugin SDK & permission-checked PluginHost', () => {
   describe('manifest validation & semver compatibility', () => {
     it('validates well-formed manifests and deduplicates permissions', () => {
       const result = validatePluginManifest({

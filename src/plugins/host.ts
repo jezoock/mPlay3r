@@ -1,7 +1,7 @@
 import { safeFetcher } from '../core/internal';
 import { withoutLocalPaths } from './local-paths';
 import { createDefaultPluginStorage, createScopedPluginStorage, loadPluginRegistry, updatePluginRegistry } from './storage';
-import type { PersistedPluginEntry, PluginOrigin, PluginStorageBackend } from './storage';
+import type { PersistedPluginEntry, PluginStorageBackend } from './storage';
 import { PluginPermissionError, PluginValidationError } from './types';
 import type {
   InstalledPluginRecord,
@@ -11,6 +11,7 @@ import type {
   PluginEventMap,
   PluginHostAdapter,
   PluginManifest,
+  PluginOrigin,
   PluginPermission,
   PluginPlaybackApi,
   PluginPlaylistApi,
@@ -68,7 +69,7 @@ export interface InstallPluginOptions {
    */
   replace?: boolean;
   /** The code of the plugin, kept for the next start. Without it, the page provides the plugin at each start. */
-  source?: { origin: Exclude<PluginOrigin, 'host'>; bytes: Uint8Array };
+  source?: { origin: Exclude<PluginOrigin, 'host'>; registryUrl?: string; bytes: Uint8Array };
 }
 
 /** Saved code of one version of a plugin. */
@@ -94,11 +95,13 @@ export interface PluginHostOptions {
 }
 
 /**
- * Sandboxed Phase 2 plugin runtime host.
+ * Phase 2 plugin runtime host.
  *
- * Enforces declarative manifest validation, semver compatibility, least-privilege permissions,
- * automatic disposer cleanup on disable/uninstall, and strict error isolation so a faulty
- * plugin can never crash mPlay3r or interfere with sibling plugins.
+ * Enforces declarative manifest validation, semver compatibility, automatic disposer cleanup on disable/uninstall, and
+ * error handling per plugin: an error thrown by one is not passed on to mPlay3r or to the others.
+ *
+ * Permissions describe and limit the API given to a plugin through its `ctx`. They do NOT isolate its code, which runs in
+ * the page and can do all that the page can, whatever its manifest says. Only install plugins you trust.
  *
  * Operations on one plugin run one after the other. Asking to stop a plugin does not wait for the end of its activation,
  * which is then cancelled: it may never come.
@@ -183,7 +186,13 @@ export class PluginHost {
 
       const entry: ManagedPluginEntry = {
         plugin,
-        record: { manifest, status: wanted ? 'installed' : 'disabled', enabled: wanted },
+        record: {
+          manifest,
+          status: wanted ? 'installed' : 'disabled',
+          enabled: wanted,
+          origin: source?.origin ?? 'host',
+          registryUrl: source?.registryUrl,
+        },
         wanted,
         fromPage: !source || !this.bundles,
       };
@@ -528,11 +537,11 @@ export class PluginHost {
     if (this.destroyed || this.pageIds.has(id) || this.entries.has(id)) {
       return;
     }
-    const { version } = saved;
+    const { version, origin, registryUrl } = saved;
     const enabled = saved.enabled && !paused;
     const manifest = saved.manifest ?? { id, name: id, version, description: 'Saved plugin', category: 'source', permissions: [] };
     const entry: ManagedPluginEntry = {
-      record: { manifest, status: enabled ? 'installed' : 'disabled', enabled },
+      record: { manifest, status: enabled ? 'installed' : 'disabled', enabled, origin, registryUrl },
       wanted: saved.enabled,
       restored: true,
     };
@@ -570,8 +579,8 @@ export class PluginHost {
   ): Promise<void> {
     try {
       const { cache, bundles } = await this.openCache();
-      const entry = { ...state, version: manifest.version, origin: source.origin };
-      await cache.savePluginBundle(this.storageBackend, bundles, manifest, source.bytes, entry);
+      const { bytes, ...from } = source;
+      await cache.savePluginBundle(this.storageBackend, bundles, manifest, bytes, { ...state, version: manifest.version, ...from });
     } catch (error) {
       // After the message of the installation itself, which would hide this one.
       setTimeout(() => {
@@ -800,15 +809,15 @@ export class PluginHost {
     }
   }
 
-  private cloneRecord(record: InstalledPluginRecord): InstalledPluginRecord {
+  private cloneRecord({ manifest, lastError, registryUrl, ...record }: InstalledPluginRecord): InstalledPluginRecord {
     return {
+      ...record,
       manifest: {
-        ...record.manifest,
-        permissions: [...record.manifest.permissions],
+        ...manifest,
+        permissions: [...manifest.permissions],
       },
-      status: record.status,
-      enabled: record.enabled,
-      ...(record.lastError ? { lastError: record.lastError } : {}),
+      ...(registryUrl ? { registryUrl } : {}),
+      ...(lastError ? { lastError } : {}),
     };
   }
 }

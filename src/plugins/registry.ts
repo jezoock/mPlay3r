@@ -26,6 +26,8 @@ export interface StoreCatalogItem {
   installedVersion?: string;
   updateAvailable: boolean;
   status: 'available' | 'active' | 'disabled' | 'error';
+  /** The installed plugin comes from elsewhere, or its source is not known. */
+  sourceChanged?: boolean;
 }
 
 export interface StoreCatalogFilter {

@@ -3,7 +3,12 @@ import type { EqualizerState, PaletteId, PlaybackStatus, PlayerSnapshot, Track, 
 /** The 6 supported Phase 2 plugin categories. */
 export type PluginCategory = 'source' | 'broadcast' | 'visualizer' | 'scraper' | 'dsp' | 'theme';
 
-/** Least-privilege declarative permissions requested in a plugin manifest. */
+/**
+ * Permissions requested in a plugin manifest. They limit the API given to the plugin and are shown to the user; they do
+ * not isolate its code, which runs in the page.
+ *
+ * `local-server` gives access to no API: it only tells the user that the plugin shares files on the network.
+ */
 export type PluginPermission =
   | 'playback-control'
   | 'playlist-write'
@@ -19,7 +24,7 @@ export type PluginPermission =
 /** Named UI mount points inside `<mplay3r-app>`. */
 export type PluginSlotName = 'panel' | 'visualizer' | 'track-info' | 'theme-root';
 
-/** Runtime target constraint for plugins that require desktop-only APIs (e.g. LAN HTTP server). */
+/** Where a plugin is meant to run. Information only: mPlay3r does not enforce it, the plugin has to check what it needs. */
 export type PluginRuntimeTarget = 'all' | 'desktop' | 'web';
 
 /** Declarative plugin metadata (also used by the Phase 2 JSON Store registry). */
@@ -45,6 +50,9 @@ export interface PluginManifest {
   runtime?: PluginRuntimeTarget;
 }
 
+/** Who provides the code of a plugin. `host` is the page itself: that code is never saved. */
+export type PluginOrigin = 'registry' | 'local' | 'host';
+
 export type PluginLifecycleStatus = 'installed' | 'active' | 'disabled' | 'error';
 
 export interface InstalledPluginRecord {
@@ -52,6 +60,10 @@ export interface InstalledPluginRecord {
   status: PluginLifecycleStatus;
   enabled: boolean;
   lastError?: string;
+  /** Absent if the plugin was saved by an older version, which did not record it. */
+  origin?: PluginOrigin;
+  /** The registry the plugin was installed from, absent if it is not known. */
+  registryUrl?: string;
 }
 
 /** Disposer function returned by subscriptions and registrations. */

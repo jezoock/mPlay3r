@@ -1,4 +1,4 @@
-import type { PluginManifest, PluginStorage } from './types';
+import type { PluginManifest, PluginOrigin, PluginStorage } from './types';
 import { validatePluginManifest } from './validation';
 
 const STORAGE_PREFIX = 'mplay3r.plugins.v1.';
@@ -91,15 +91,14 @@ export function createDefaultPluginStorage(): PluginStorageBackend {
   };
 }
 
-/** Who provides the code of a plugin. `host` is the page itself: that code is never saved. */
-export type PluginOrigin = 'registry' | 'local' | 'host';
-
 export interface PersistedPluginEntry {
   /** The choice of the user. A plugin that fails to start stays enabled, with an `error`. */
   enabled: boolean;
   version: string;
   /** Absent from the entries written before plugins were saved with their code. */
   origin?: PluginOrigin;
+  /** The registry the plugin was installed from. */
+  registryUrl?: string;
   /** SHA-256 digest of the saved code, computed at installation. */
   sha256?: string;
   /** Describes the plugin until its code, the only reference for permissions, is loaded. */
@@ -124,12 +123,13 @@ export async function loadPluginRegistry(backend: PluginStorageBackend): Promise
     for (const [id, entry] of Object.entries(parsed as Record<string, unknown>)) {
       const saved = entry as PersistedPluginEntry | null;
       if (typeof saved?.enabled === 'boolean') {
-        const { origin, sha256, error } = saved;
+        const { origin, registryUrl, sha256, error } = saved;
         const { manifest } = validatePluginManifest(saved.manifest);
         result[id] = {
           enabled: saved.enabled,
           version: typeof saved.version === 'string' ? saved.version : '0.0.0',
           ...(typeof origin === 'string' ? { origin } : {}),
+          ...(typeof registryUrl === 'string' ? { registryUrl } : {}),
           ...(typeof sha256 === 'string' ? { sha256 } : {}),
           ...(manifest?.id === id ? { manifest } : {}),
           ...(typeof error === 'string' ? { error } : {}),

@@ -40,6 +40,7 @@
 ### Desktop Streaming (`src-tauri/`)
 
 - Custom URI scheme protocol `mplay3r://` (`http://mplay3r.localhost/` on Windows WebView2) with HTTP `206 Partial Content` byte-range chunking (512 KB chunks) so large lossless FLAC files stream smoothly with flat RAM usage.
+- On Linux, WebKitGTK hands audio to GStreamer, which does not know `mplay3r://`. Local files go through an HTTP server bound to `127.0.0.1` (`local_media.rs`): random port, random token renewed at each launch, exact `Host`, same `AllowedPaths` allowlist.
 - Strict path allowlist (`AllowedPaths`): only files explicitly opened via OS dialogs or restored from saved user playlists are served.
 - Portable mode auto-detection (`portable.flag`, adjacent `data/` folder, or `MPLAY3R_PORTABLE=1`): writes all state into `./data/state.json` next to the binary.
 

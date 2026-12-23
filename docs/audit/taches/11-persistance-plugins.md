@@ -8,7 +8,7 @@ Un plugin installé doit être encore là après un rechargement, sans affaiblir
 
 ## Fichiers autorisés
 
-`src/plugins/host.ts`, `src/plugins/store.ts`, `src/plugins/storage.ts`, un nouveau fichier `src/plugins/bundle-cache.ts`, l'initialisation des plugins dans `mplay3r-app.tsx`, `tests/plugin-host.test.ts`, `tests/plugin-store.test.ts`, `tests/browser/plugins.test.mjs` (nouveau).
+`src/plugins/host.ts`, `src/plugins/store.ts`, `src/plugins/storage.ts`, un nouveau fichier `src/plugins/bundle-cache.ts`, l'initialisation des plugins dans `mplay3r-app.tsx`, `src/components/mp-store/mp-store.tsx` (abonnement seulement), `tests/plugin-host.test.ts`, `tests/plugin-store.test.ts`, `tests/browser/plugins.test.mjs` (nouveau).
 
 ## Constats
 
@@ -18,6 +18,7 @@ Un plugin installé doit être encore là après un rechargement, sans affaiblir
   - `destroy()` (ligne 279) ignore un plugin en cours d'activation, qui finit de s'activer dans un lecteur détruit ;
   - une erreur d'activation enregistre `enabled: false` : une panne passagère désactive le plugin pour de bon.
 - **B18, lu.** Dans `store.ts`, `installFromCatalog()` (ligne 196) et `installFromLocalFile()` retirent l'ancienne version avant d'installer la nouvelle, et forcent `enable: true` même si l'utilisateur avait désactivé le plugin.
+- **Trouvé pendant la vague 2, reproduit.** Panneau Store ouvert, on déplace le lecteur dans la page : un plugin ajouté ensuite n'apparaît plus dans la liste. `mp-store` se désabonne dans `disconnectedCallback` et ne se réabonne pas.
 
 ## À faire
 
@@ -29,9 +30,12 @@ Un plugin installé doit être encore là après un rechargement, sans affaiblir
 6. Mise à jour : charger et valider la nouvelle version avant de retirer l'ancienne, garder l'état activé ou désactivé, et revenir à l'ancienne en cas d'échec.
 7. Distinguer « désactivé par l'utilisateur » et « en erreur » dans le registre, en continuant à lire l'ancien format.
 8. Désinstaller supprime aussi le code enregistré.
+9. Garder le panneau Store à jour après un déplacement du lecteur, avec un test navigateur.
 
 ## Points d'attention
 
+- Depuis la tâche 10, `startPlayer()` crée un **nouveau** `PluginHost` quand un lecteur retiré est remis dans la page. Y brancher la restauration, et revérifier `session` après chaque attente.
+- `mplay3r-app.js` pèse 9,68 Ko gzip pour un budget de 10 Ko. Mettre le code dans `src/plugins/`, chargé à la demande, et ne pas relever le budget sans le justifier.
 - Un plugin ajouté par `registerPlugin()` est fourni par la page hôte : ne pas l'enregistrer.
 - Plusieurs lecteurs sur une page partagent aujourd'hui le même stockage. Dire quel comportement a été retenu.
 - Installer un plugin devient durable. C'est ce que l'interface promet déjà, mais cela renforce l'intérêt de la tâche 14.

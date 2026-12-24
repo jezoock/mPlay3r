@@ -3,7 +3,7 @@ name = "mplay3r"
 version = "0.2.0"
 description = "mPlay3r — Lightweight Winamp-inspired audio player"
 authors = ["jezoock"]
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 edition = "2021"
 
 [lib]

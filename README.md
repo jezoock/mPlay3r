@@ -112,4 +112,8 @@ For completely custom UIs (and Phase 2 full-layout themes), add `headless`:
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Icons via `dot-stash` (Lucide, ISC License).
+mPlay3r is free for **noncommercial** use, under the [PolyForm Noncommercial License 1.0.0](LICENSE). You can use it, change it and share it for personal projects, study or hobbies, and so can charities, schools and public institutions. Commercial use is not permitted. The source code is public, but this is not an open source license as the [OSI](https://opensource.org/osd) defines it.
+
+Versions up to 0.2.0 were published under the MIT License and stay available under it. The [official addons](https://github.com/jezoock/mPlay3r-addons) have their own license.
+
+Icons via `dot-stash` (Lucide, ISC License).

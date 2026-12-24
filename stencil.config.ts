@@ -31,6 +31,7 @@ export const config: Config = {
         { src: 'manifest.webmanifest', dest: 'manifest.webmanifest' },
         { src: 'icons', dest: 'icons' },
         { src: 'sw.js', dest: 'sw.js' },
+        { src: '../LICENSE', dest: 'LICENSE.txt' },
       ],
     },
     {

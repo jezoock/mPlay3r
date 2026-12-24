@@ -21,7 +21,7 @@
     "type": "git",
     "url": "https://github.com/jezoock/mPlay3r.git"
   },
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "engines": {
     "node": ">=22"
   },

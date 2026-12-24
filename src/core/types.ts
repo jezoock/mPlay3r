@@ -4,6 +4,9 @@ export type RepeatMode = 'off' | 'all' | 'one';
 
 export type PaletteId = 'obsidian' | 'slate' | 'amber' | 'emerald' | 'sand';
 
+/** The tabs of the Settings window. */
+export type SettingsTab = 'general' | 'theme' | 'plugins' | 'store';
+
 export interface Track {
   id: string;
   src: string;

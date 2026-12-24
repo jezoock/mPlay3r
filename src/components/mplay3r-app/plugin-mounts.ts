@@ -5,6 +5,8 @@ interface Mount {
   cleanup?: PluginDisposer;
 }
 
+export type PluginMounts = ReturnType<typeof createPluginMounts>;
+
 /** The elements given to the plugins of a player, by key. A plugin which fails stops neither the others nor the render. */
 export function createPluginMounts() {
   const mounts = new Map<string, Mount>();

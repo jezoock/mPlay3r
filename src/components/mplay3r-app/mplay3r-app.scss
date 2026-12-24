@@ -5,6 +5,12 @@
   display: block;
   width: 100%;
 
+  // Desktop: the native window takes the size of the player, and the Settings window must fit in it.
+  &.--frameless.--settings {
+    min-height: 36rem;
+    background-color: var(--mp-bg);
+  }
+
   &__shell {
     position: relative;
     display: flex;

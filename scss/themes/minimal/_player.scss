@@ -174,27 +174,6 @@
     }
   }
 
-  &.--mp-swatch {
-    width: 1.05rem;
-    height: 1.05rem;
-    border-radius: ds-radius(circle);
-    border: 2px solid var(--mp-border);
-    background: linear-gradient(135deg, var(--mp-swatch-bg) 50%, var(--mp-swatch-accent) 50%);
-    cursor: pointer;
-    transition:
-      transform 0.15s ease,
-      border-color 0.15s ease;
-
-    &:hover {
-      transform: scale(1.15);
-    }
-
-    &.--active {
-      border-color: var(--ds-color-primary-base);
-      box-shadow: 0 0 0 2px var(--mp-accent-soft);
-    }
-  }
-
   &.--mp-clock {
     padding: 0.25rem 0.5rem;
     border-radius: ds-radius(sm);
@@ -248,6 +227,22 @@
   }
 }
 
+// Texts shared by the panels
+%mp-number {
+  font-family: ds-token(font-family, mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--mp-text-muted);
+}
+
+%mp-heading {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--mp-text);
+}
+
 // Header bar
 .mp-header {
   padding: 0.65rem 1rem;
@@ -283,10 +278,7 @@
   }
 
   &__counter {
-    font-family: ds-token(font-family, mono);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--mp-text-muted);
+    @extend %mp-number;
   }
 
   &__time {
@@ -343,11 +335,7 @@
   border-top: 1px solid var(--mp-border);
 
   &__heading {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--mp-text);
+    @extend %mp-heading;
   }
 
   &__curve {
@@ -410,18 +398,11 @@
   border-top: 1px solid var(--mp-border);
 
   &__heading {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--mp-text);
+    @extend %mp-heading;
   }
 
   &__total {
-    font-family: ds-token(font-family, mono);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--mp-text-muted);
+    @extend %mp-number;
   }
 
   &__search-icon {
@@ -471,10 +452,7 @@
   }
 
   &__index {
-    font-family: ds-token(font-family, mono);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--mp-text-muted);
+    @extend %mp-number;
   }
 
   &__title {
@@ -489,10 +467,7 @@
   }
 
   &__duration {
-    font-family: ds-token(font-family, mono);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--mp-text-muted);
+    @extend %mp-number;
   }
 
   > .--mp-track-remove {

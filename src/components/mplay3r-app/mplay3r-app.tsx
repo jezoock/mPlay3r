@@ -21,6 +21,7 @@ import type {
   PlaybackStatus,
   PlayerSnapshot,
   RepeatMode,
+  SettingsTab,
   Track,
   TrackInput,
 } from '../../core';
@@ -37,6 +38,7 @@ import type {
   RegisteredPluginTheme,
   TrackMetadataPatch,
 } from '../../plugins/types';
+import type { MpStoreCustomEvent } from '../../components';
 import { runShortcut } from './keyboard';
 import { readLocalFile } from './local-files';
 import {
@@ -61,6 +63,8 @@ const loadDesktopTracks = () => import('./desktop-tracks');
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+type NoticeDetail = { message: string; variant?: '' | 'success' | 'warning' | 'error' };
 
 interface ToasterRef extends HTMLElement {
   messages?: string | string[];
@@ -96,7 +100,9 @@ export class MPlay3rApp {
   @Prop({ mutable: true, reflect: true }) showEqualizer = false;
   /** Whether the playlist drawer is open. */
   @Prop({ mutable: true, reflect: true }) showPlaylist = true;
-  /** Whether the integrated Phase 2 Plugin Store drawer is open (lazy-loaded on demand). */
+  /** Whether the Settings window is open. */
+  @Prop({ mutable: true, reflect: true }) showSettings = false;
+  /** Whether the Settings window is open on the Plugin Store. */
   @Prop({ mutable: true, reflect: true }) showStore = false;
   /** Optional custom JSON registry URLs for the Plugin Store (defaults to jezoock/mPlay3r-addons). */
   @Prop() storeRegistries?: string[];
@@ -128,6 +134,7 @@ export class MPlay3rApp {
   @State() pluginSlots: RegisteredPluginSlot[] = [];
   @State() activePluginPanelKey = '';
   @State() activePluginTheme: RegisteredPluginTheme | null = null;
+  @State() settingsTab: SettingsTab = 'general';
   /** Changes at every start and release: a task begun under another value must not go on. */
   @State() private session = 0;
 
@@ -172,6 +179,8 @@ export class MPlay3rApp {
   private duration = 0;
   private buffered = 0;
   private transportEl?: HTMLMpTransportElement;
+  /** Gives a new element to each opening of the Settings window. */
+  private settingsClosings = 0;
   private visibleTracks: Track[] = [];
   private visibleSource?: Track[];
   private visibleQuery = '';
@@ -191,6 +200,30 @@ export class MPlay3rApp {
     this.persistence.schedule();
   }
 
+  @Watch('showSettings')
+  showSettingsWatcher(next: boolean) {
+    this.showStore = next && this.settingsTab === 'store';
+    if (!next) {
+      this.settingsClosings += 1;
+      this.slotMounts.keep(this.pluginSlots.filter(s => s.slot !== 'settings').map(s => s.key));
+      this.host.querySelector<HTMLDialogElement>('.mp-settings')?.close();
+      // What opened the window is gone, or never had the focus.
+      if (document.activeElement === document.body) {
+        this.host.querySelector<HTMLElement>('.mp-header__settings')?.focus();
+      }
+    }
+  }
+
+  @Watch('showStore')
+  showStoreWatcher(next: boolean) {
+    if (next) {
+      this.settingsTab = 'store';
+      this.showSettings = true;
+    } else if (this.settingsTab === 'store') {
+      this.showSettings = false;
+    }
+  }
+
   @Watch('tracks')
   async tracksWatcher(next: TrackInput[] | string | undefined) {
     if (next !== undefined) {
@@ -207,6 +240,9 @@ export class MPlay3rApp {
     this.playerId = this.host.id;
     // Read before the first render, which reflects these props as attributes.
     this.markupSettings = MARKUP_SETTINGS.filter(name => this.host.hasAttribute(name));
+    if (this.showStore) {
+      this.showStoreWatcher(true);
+    }
     await this.startPlayer();
   }
 
@@ -701,13 +737,22 @@ export class MPlay3rApp {
     return this.pluginHost.uninstall(pluginId);
   }
 
-  /** Toggles the lazy-loaded Plugin Store drawer (controllable via `<ds-trigger action="toggleStore">`). */
+  /** Opens the Settings window on the Plugin Store, or closes it (controllable via `<ds-trigger action="toggleStore">`). */
   @Method()
   async toggleStore(): Promise<void> {
-    this.showStore = !this.showStore;
-    if (this.showStore && this.compact) {
-      this.compact = false;
-    }
+    await this.toggleSettings('store');
+  }
+
+  /**
+   * Opens the Settings window, or closes it. With a tab (`general`, `theme`, `plugins`, `store`), an open window goes to this
+   * tab, and closes if it shows it already.
+   */
+  @Method()
+  async toggleSettings(tab: SettingsTab = this.settingsTab): Promise<void> {
+    const show = !this.showSettings || tab !== this.settingsTab;
+    this.settingsTab = tab;
+    this.showSettings = show;
+    this.showStore = show && tab === 'store';
   }
 
   /** Toggles or switches the active plugin panel drawer (controllable via `<ds-trigger action="togglePluginPanel">`). */
@@ -1255,9 +1300,11 @@ export class MPlay3rApp {
       this.pendingNotice = [message, variant];
       return;
     }
-    this.toasterEl.mods = variant ? [variant] : [];
-    this.toasterEl.messages = [message];
-    await this.toasterEl.displayToast?.();
+    // The Settings window hides what is behind it, and has its own.
+    const toaster = this.host.querySelector<ToasterRef>('.mp-settings > ds-toaster') ?? this.toasterEl;
+    toaster.mods = variant ? [variant] : [];
+    toaster.messages = [message];
+    await toaster.displayToast?.();
   }
 
   /** Updates the time shown by the transport, after a change that does not render the root; `el` comes from each render. */
@@ -1285,6 +1332,17 @@ export class MPlay3rApp {
 
   //#endregion
 
+  private renderSlot(slot: RegisteredPluginSlot, classes: string) {
+    return (
+      <div
+        class={classes}
+        key={slot.key}
+        data-mp-slot={slot.key}
+        ref={el => this.slotMounts.bind(slot.key, el, root => slot.mount(root, `#${this.playerId}`))}
+      />
+    );
+  }
+
   render() {
     const targetSelector = `#${this.playerId}`;
     const currentTrack = this.currentIndex >= 0 ? (this.trackList[this.currentIndex] ?? null) : null;
@@ -1304,6 +1362,7 @@ export class MPlay3rApp {
           '--dragging': this.isDraggingFiles,
           '--frameless': this.desktopInfo.isDesktop,
           '--headless': this.headless || customThemeLayout,
+          '--settings': this.showSettings && !this.headless,
           [`--status-${this.status}`]: true,
         }}
         data-mp-palette={this.palette}
@@ -1363,10 +1422,9 @@ export class MPlay3rApp {
           <div class="mp-app__shell" role="region" aria-label="mPlay3r audio player">
             <mp-header
               playerTarget={targetSelector}
-              palette={this.palette}
               showEqualizer={this.showEqualizer}
               showPlaylist={this.showPlaylist}
-              showStore={this.showStore}
+              showSettings={this.showSettings}
               hasPluginPanels={panelSlots.length > 0}
               showPluginPanel={Boolean(activePanel)}
               compact={this.compact}
@@ -1375,15 +1433,7 @@ export class MPlay3rApp {
               alwaysOnTop={this.alwaysOnTop}
             />
 
-            {!this.compact &&
-              visualizerSlots.map(slot => (
-                <div
-                  class="mp-slot --visualizer"
-                  key={slot.key}
-                  data-mp-slot={slot.key}
-                  ref={el => this.slotMounts.bind(slot.key, el, root => slot.mount(root, targetSelector))}
-                />
-              ))}
+            {!this.compact && visualizerSlots.map(slot => this.renderSlot(slot, 'mp-slot --visualizer'))}
 
             <mp-transport
               playerTarget={targetSelector}
@@ -1404,27 +1454,7 @@ export class MPlay3rApp {
               onMpBalanceChange={event => void this.setBalance(event.detail)}
             />
 
-            {!this.compact &&
-              trackInfoSlots.map(slot => (
-                <div
-                  class="mp-slot --track-info"
-                  key={slot.key}
-                  data-mp-slot={slot.key}
-                  ref={el => this.slotMounts.bind(slot.key, el, root => slot.mount(root, targetSelector))}
-                />
-              ))}
-
-            {!this.compact && this.showStore && (
-              <mp-store
-                // A new plugin host after a removal needs a new panel.
-                key={`store-${this.session}`}
-                playerTarget={targetSelector}
-                pluginHost={this.pluginHost}
-                registries={this.storeRegistries}
-                coreVersion={CORE_VERSION}
-                onMpStoreNotify={event => void this.notify(event.detail.message, event.detail.variant)}
-              />
-            )}
+            {!this.compact && trackInfoSlots.map(slot => this.renderSlot(slot, 'mp-slot --track-info'))}
 
             {!this.compact && activePanel && (
               <div class="mp-plugin-drawer" role="region" aria-label={activePanel.title || 'Plugin panel'}>
@@ -1447,12 +1477,7 @@ export class MPlay3rApp {
                     })}
                   </div>
                 )}
-                <div
-                  class="mp-slot --panel"
-                  key={activePanel.key}
-                  data-mp-slot={activePanel.key}
-                  ref={el => this.slotMounts.bind(activePanel.key, el, root => activePanel.mount(root, targetSelector))}
-                />
+                {this.renderSlot(activePanel, 'mp-slot --panel')}
               </div>
             )}
 
@@ -1487,6 +1512,26 @@ export class MPlay3rApp {
               </div>
             )}
           </div>
+        )}
+
+        {!this.headless && this.showSettings && (
+          <mp-settings
+            // A new plugin host after a removal needs a new window.
+            key={`settings-${this.session}-${this.settingsClosings}`}
+            playerTarget={targetSelector}
+            pluginHost={this.pluginHost}
+            mounts={this.slotMounts}
+            tab={this.settingsTab}
+            palette={this.palette}
+            showRemaining={this.showRemaining}
+            playbackRate={this.playbackRate}
+            registries={this.storeRegistries}
+            desktopInfo={this.desktopInfo}
+            // From the Store inside.
+            {...{
+              onMpStoreNotify: (event: MpStoreCustomEvent<NoticeDetail>) => void this.notify(event.detail.message, event.detail.variant),
+            }}
+          />
         )}
 
         <ds-toaster

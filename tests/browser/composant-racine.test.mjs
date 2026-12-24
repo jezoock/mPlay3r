@@ -390,7 +390,7 @@ test('the store panel of a player put back shows its new plugin host', async t =
   await removePlayer(page, '#volatile');
   await pause(300);
   await reattachPlayer(page);
-  await panel.locator('ds-trigger.hydrated').first().waitFor();
+  await panel.locator('ds-badge.hydrated').first().waitFor();
   await pause(300);
 
   // The plugins are not restored (yet): the panel must not list those of the released host.

@@ -50,7 +50,7 @@ const cardError = (reason?: string) =>
 const shelves = new WeakMap<object, Shelf>();
 
 /**
- * Integrated Phase 2 Plugin Store built with dot-stash (`ds-badge`, `ds-icon`, `ds-toggle`, `ds-trigger`).
+ * Integrated Phase 2 Plugin Store built with dot-stash (`ds-badge`, `ds-icon`, `ds-toggle`).
  * The lazy build only downloads it when the Store is opened; `dist/components` imports it along with the player.
  */
 @Component({
@@ -60,7 +60,6 @@ const shelves = new WeakMap<object, Shelf>();
 export class MpStore {
   @Element() el!: HTMLElement;
 
-  @Prop() playerTarget!: string;
   @Prop() pluginHost?: PluginHost;
   @Prop() store?: PluginStore;
   @Prop() registries?: string[];
@@ -354,10 +353,6 @@ export class MpStore {
             <button type="button" class="mp-store__btn" disabled={this.loading} onClick={this.refresh}>
               <span>{this.loading ? 'Sync…' : 'Refresh'}</span>
             </button>
-
-            <ds-trigger mods="mp-icon" target={this.playerTarget} action="toggleStore" label="Close store">
-              <ds-icon type="cancel" />
-            </ds-trigger>
           </div>
         </div>
 

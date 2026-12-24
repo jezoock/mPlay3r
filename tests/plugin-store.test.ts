@@ -660,17 +660,21 @@ describe('PR #8 Integrated Plugin Store & SHA-256 Registry', () => {
   });
 
   describe('<mp-store> component & ds-trigger wiring', () => {
-    it('wires Store button via ds-trigger to toggleStore() and uses dot-stash components in <mp-store>', () => {
+    it('wires Settings button via ds-trigger to toggleSettings(), keeps toggleStore() public and uses dot-stash components in <mp-store>', () => {
       const storeTsx = fs.readFileSync(path.join(root, 'src', 'components', 'mp-store', 'mp-store.tsx'), 'utf8');
       const headerTsx = fs.readFileSync(path.join(root, 'src', 'components', 'mp-header', 'mp-header.tsx'), 'utf8');
+      const settingsTsx = fs.readFileSync(path.join(root, 'src', 'components', 'mp-settings', 'mp-settings.tsx'), 'utf8');
       const appTsx = fs.readFileSync(path.join(root, 'src', 'components', 'mplay3r-app', 'mplay3r-app.tsx'), 'utf8');
 
-      assert.ok(headerTsx.includes('action="toggleStore"'), 'mp-header must toggle Store via ds-trigger');
+      assert.ok(headerTsx.includes('action="toggleSettings"'), 'mp-header must toggle Settings via ds-trigger');
+      assert.doesNotMatch(headerTsx, /toggleStore|setPalette/, 'mp-header has no Store button and no color swatches any more');
+      assert.match(appTsx, /@Method\(\)\s+async\s+toggleSettings\s*\(/, 'mplay3r-app must expose toggleSettings @Method()');
       assert.match(appTsx, /@Method\(\)\s+async\s+toggleStore\s*\(/, 'mplay3r-app must expose toggleStore @Method()');
-      assert.ok(appTsx.includes('<mp-store'), 'mplay3r-app must lazily render <mp-store>');
+      assert.ok(appTsx.includes('<mp-settings'), 'mplay3r-app must render <mp-settings> on demand');
+      assert.ok(settingsTsx.includes('<mp-store'), '<mp-settings> must render <mp-store> on demand');
       assert.ok(storeTsx.includes('<ds-badge'), '<mp-store> should use dot-stash ds-badge');
       assert.ok(storeTsx.includes('<ds-toggle'), '<mp-store> should use dot-stash ds-toggle');
-      assert.ok(storeTsx.includes('<ds-trigger'), '<mp-store> should use dot-stash ds-trigger');
+      assert.ok(settingsTsx.includes('<ds-trigger'), '<mp-settings> should use dot-stash ds-trigger');
       assert.ok(storeTsx.includes('accept=".zip,.js,.mjs"'), '<mp-store> must support local .zip/.js import');
     });
   });

@@ -127,7 +127,7 @@ export class MpPlaylist {
                 const isPlaying = isActive && this.status === 'playing';
                 return (
                   <div
-                    class={{ 'mp-track': true, '--active': isActive, '--playing': isPlaying }}
+                    class={{ 'mp-track': true, '--active': isActive, '--playing': isPlaying, '--missing': Boolean(track.missing) }}
                     key={track.id}
                     data-key={track.id}
                     data-label={track.artist ? `${track.artist} - ${track.title}` : track.title}
@@ -136,14 +136,18 @@ export class MpPlaylist {
                       mods="mp-track-main"
                       target={this.playerTarget}
                       action={`playTrack:${JSON.stringify([track.id])}`}
-                      label={`Play ${track.artist ? `${track.artist} — ` : ''}${track.title}`}
+                      label={`Play ${track.artist ? `${track.artist} — ` : ''}${track.title}${track.missing ? ' (file not found)' : ''}`}
                     >
                       <span class="mp-track__index">{isPlaying ? <ds-icon type="play" /> : String(idx + 1).padStart(2, '0')}</span>
                       <span class="mp-track__info">
                         <span class="mp-track__title">{track.title}</span>
                         {track.artist && <span class="mp-track__artist">{track.artist}</span>}
                       </span>
-                      <span class="mp-track__duration">{track.duration ? formatTime(track.duration) : '--:--'}</span>
+                      {track.missing ? (
+                        <ds-badge title={track.filePath}>Not found</ds-badge>
+                      ) : (
+                        <span class="mp-track__duration">{track.duration ? formatTime(track.duration) : '--:--'}</span>
+                      )}
                     </ds-trigger>
 
                     <ds-trigger

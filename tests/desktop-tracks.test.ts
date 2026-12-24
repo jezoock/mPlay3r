@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths, toNativePath } from '../src/components/mplay3r-app/desktop-tracks';
-import type { DesktopAudioFile, PlatformBridge, TrackInput } from '../src/core';
+import {
+  findMissingTracks,
+  locatePlaylistTracks,
+  relinkSavedTracks,
+  resolveNativePaths,
+  toNativePath,
+} from '../src/components/mplay3r-app/desktop-tracks';
+import type { DesktopAudioFile, PlatformBridge, Track, TrackInput } from '../src/core';
 import { parsePlaylistContent } from '../src/core';
 
 const url = (file: string) => `mplay3r://localhost${file}`;
@@ -103,7 +109,7 @@ describe('tracks of the desktop application', () => {
     }
   });
 
-  it('keeps every entry of an imported playlist, in order, and counts the missing files', async () => {
+  it('keeps every entry of an imported playlist, in order, and marks the missing files', async () => {
     const { bridge } = createDisk({ '/lists/a.mp3': '/real/a.mp3' });
     const entries: TrackInput[] = [
       { src: 'a.mp3', title: 'A', duration: 11 },
@@ -116,7 +122,7 @@ describe('tracks of the desktop application', () => {
       missing: 1,
       tracks: [
         { src: url('/real/a.mp3'), filePath: '/real/a.mp3', title: 'A', duration: 11 },
-        { src: '/lists/gone.mp3', filePath: '/lists/gone.mp3', title: 'Gone' },
+        { src: '/lists/gone.mp3', filePath: '/lists/gone.mp3', title: 'Gone', missing: true },
         entries[2],
         { src: url('/real/a.mp3'), filePath: '/real/a.mp3', title: 'A again' },
       ],
@@ -131,18 +137,46 @@ describe('tracks of the desktop application', () => {
     assert.deepEqual([tracks[0], tracks[1].src, missing], [entries[0], url('/abs.mp3'), 0]);
   });
 
-  it('drops the saved tracks whose file is gone, and keeps the others as they were', () => {
+  it('marks the saved tracks whose file is gone, and keeps the others as they were', async () => {
     const saved: TrackInput[] = [
       { id: '1', src: 'mplay3r://old/1', title: 'One', filePath: '/a.mp3' },
       { id: '2', src: 'mplay3r://old/2', filePath: '/gone.mp3' },
       { id: '3', src: 'https://example.org/c.mp3' },
     ];
-    const files = new Map([['/a.mp3', { path: '/real/a.mp3', name: 'a.mp3', url: url('/real/a.mp3') }]]);
+    const { bridge } = createDisk({ '/a.mp3': '/real/a.mp3' });
 
-    assert.deepEqual(relinkSavedTracks(saved, files), {
-      tracks: [{ id: '1', src: url('/real/a.mp3'), title: 'One', filePath: '/real/a.mp3' }, saved[2]],
+    assert.deepEqual(await relinkSavedTracks(bridge, saved), {
+      tracks: [
+        { id: '1', src: url('/real/a.mp3'), title: 'One', filePath: '/real/a.mp3' },
+        { id: '2', src: '/gone.mp3', filePath: '/gone.mp3', missing: true },
+        saved[2],
+      ],
       missing: 1,
     });
     assert.equal(saved[0].src, 'mplay3r://old/1');
+  });
+
+  it('finds the files which are back, without touching the other tracks', async () => {
+    const { bridge, calls } = createDisk({ '/back.mp3': '/real/back.mp3' });
+    const track = (id: string, fields: Partial<Track>): Track => ({ id, src: `${id}.mp3`, title: id, ...fields });
+    const tracks = [
+      track('there', { filePath: '/there.mp3' }),
+      track('back', { filePath: '/back.mp3', missing: true }),
+      track('gone', { filePath: '/gone.mp3', missing: true }),
+      track('unknown', { missing: true }),
+    ];
+
+    await findMissingTracks(bridge, tracks);
+
+    assert.deepEqual(calls[0], ['/back.mp3', '/gone.mp3']);
+    assert.deepEqual(
+      tracks.map(item => [item.src, item.filePath, item.missing]),
+      [
+        ['there.mp3', '/there.mp3', undefined],
+        [url('/real/back.mp3'), '/real/back.mp3', undefined],
+        ['gone.mp3', '/gone.mp3', true],
+        ['unknown.mp3', undefined, true],
+      ],
+    );
   });
 });

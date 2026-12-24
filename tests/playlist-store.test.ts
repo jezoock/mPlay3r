@@ -181,6 +181,88 @@ describe('PlaylistStore', () => {
     assert.equal(added[1].filePath, undefined);
   });
 
+  describe('with missing files', () => {
+    /** One letter per track: `a.b` has a missing track between two others. */
+    const create = (pattern: string) => {
+      const store = new PlaylistStore();
+      store.addTracks(
+        [...pattern].map((letter, index) => ({ id: letter === '.' ? `gone${index}` : letter, src: letter, missing: letter === '.' })),
+      );
+      return store;
+    };
+    const current = (store: PlaylistStore) => store.getCurrentTrack()?.id;
+
+    it('starts from the first track which is there, whenever it is added', () => {
+      assert.equal(current(create('..a.')), 'a');
+      const store = create('..');
+      assert.equal(current(store), 'gone0');
+      store.addTracks([{ id: 'b', src: 'b' }]);
+      assert.equal(current(store), 'b');
+    });
+
+    it('skips them in both directions', () => {
+      const store = create('a..b.');
+      assert.deepEqual([store.next().track?.id, store.previous().track?.id], ['b', 'a']);
+      assert.deepEqual([store.next(true).track?.id, store.getCurrentIndex()], ['b', 3]);
+    });
+
+    it('stays on the current track when there is no other one in this direction', () => {
+      const store = create('.a..');
+      assert.deepEqual(store.next(true), { action: 'stop', track: null, index: 1 });
+      assert.equal(current(store), 'a');
+      const back = store.previous();
+      assert.deepEqual([back.action, back.track?.id, back.index, current(store)], ['restart', 'a', 1, 'a']);
+    });
+
+    it('goes round with repeat', () => {
+      const store = create('.a.b.');
+      store.setRepeat('all');
+      assert.deepEqual(
+        [1, 2, 3].map(() => store.next(true).track?.id),
+        ['b', 'a', 'b'],
+      );
+      assert.deepEqual(
+        [1, 2, 3].map(() => store.previous().track?.id),
+        ['a', 'b', 'a'],
+      );
+      store.setRepeat('one');
+      assert.deepEqual([store.next(true).action, store.next(false).track?.id], ['restart', 'b']);
+    });
+
+    it('ends when every file is missing', () => {
+      for (const repeat of ['off', 'one', 'all'] as const) {
+        for (const shuffle of [false, true]) {
+          const store = create('...');
+          store.setRepeat(repeat);
+          store.setShuffle(shuffle);
+          for (const result of [store.next(true), store.next(), store.previous()]) {
+            assert.deepEqual(result, { action: 'stop', track: null, index: 0 }, `${repeat} ${shuffle}`);
+          }
+        }
+      }
+    });
+
+    it('plays every other track once in shuffle mode, and can go back', () => {
+      const store = create('a.b.c.d..');
+      store.setShuffle(true);
+      const played = [current(store)];
+      for (let result = store.next(true); result.action === 'play'; result = store.next(true)) {
+        played.push(result.track?.id);
+      }
+      assert.deepEqual([...played].sort(), ['a', 'b', 'c', 'd']);
+      assert.equal(current(store), played[3]);
+      assert.equal(store.previous().track?.id, played[2]);
+    });
+
+    it('moves to a track which is there when the current one is removed', () => {
+      const store = create('.a.b.');
+      assert.equal(store.removeTrack('a').nextTrack?.id, 'b');
+      assert.equal(store.removeTrack('b').nextTrack?.id, 'gone4');
+      store.addTracks([{ id: 'c', src: 'c' }]);
+      assert.equal(store.removeTrack('gone0').nextTrack?.id, 'c');
+    });
+  });
+
   it('derives title and format from a native path containing "#"', () => {
     const store = new PlaylistStore();
     const [track] = store.addTracks([{ src: 'mplay3r://localhost/x', filePath: '/music/Song #1.mp3' }]);

@@ -94,11 +94,16 @@
     white-space: nowrap;
   }
 
-  &__duration {
+  &__duration,
+  ds-badge {
     flex-shrink: 0;
   }
 
   > .--mp-track-remove {
     flex-shrink: 0;
+  }
+
+  &.--missing .mp-track__title {
+    color: var(--mp-text-muted);
   }
 }

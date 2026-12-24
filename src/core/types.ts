@@ -18,6 +18,8 @@ export interface Track {
   fileName?: string;
   /** True when `src` was created with URL.createObjectURL and should be revoked on cleanup. */
   isObjectUrl?: boolean;
+  /** Desktop: the file was not found when it was last looked for. The track stays in the playlist, and playback skips it. */
+  missing?: boolean;
 }
 
 export interface TrackInput {
@@ -31,6 +33,7 @@ export interface TrackInput {
   filePath?: string;
   fileName?: string;
   isObjectUrl?: boolean;
+  missing?: boolean;
 }
 
 export interface EqualizerState {

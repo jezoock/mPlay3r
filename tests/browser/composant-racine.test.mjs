@@ -60,6 +60,10 @@ const audios = page => page.evaluate(() => window.__audios.map(audio => ({ pause
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
+/** The titles of the tracks shown as missing. */
+const missingRows = page =>
+  page.locator('.mp-track.--missing:has(.ds-badge__text:text-is("Not found")) .mp-track__title').allTextContents();
+
 const toast = (page, text) => page.locator('mplay3r-app .ds-toaster__message', { hasText: text }).waitFor({ state: 'attached' });
 
 const fileInput = page => page.locator('mplay3r-app input[type="file"][accept*="m3u"]').first();
@@ -628,7 +632,13 @@ test('the files asked for are those the application authorizes when the playlist
   const { cases } = JSON.parse(readFileSync(new URL('../fixtures/playlist-paths.json', import.meta.url), 'utf8'));
   let current;
   const { page, tauri } = await open(t, {
-    tauri: cmd => (cmd === 'pick_playlist_file' ? { name: current.file, content: current.content, dir: current.dir } : undefined),
+    tauri: (cmd, args) => {
+      if (cmd === 'resolve_audio_paths') {
+        // Every file is there: the player loads the first one, rather than the remote track of the playlist.
+        return args.paths.map(path => ({ path, name: path, url: harness.server.wavUrl('any') }));
+      }
+      return cmd === 'pick_playlist_file' ? { name: current.file, content: current.content, dir: current.dir } : undefined;
+    },
   });
   for (current of cases) {
     const before = tauri.calls.length;
@@ -707,7 +717,7 @@ const savedDesktopState = {
 };
 
 test('saved desktop tracks are restored by their real path, and missing ones are reported', async t => {
-  const { page } = await open(t, {
+  const { page, tauri } = await open(t, {
     tauri: desktop({
       files: ['/music/a.mp3', '/music/b.mp3'],
       links: { '/music/link.mp3': '/music/b.mp3' },
@@ -715,11 +725,97 @@ test('saved desktop tracks are restored by their real path, and missing ones are
     }),
   });
 
-  const state = await waitForState(page, s => s.tracks.length === 2);
+  const state = await waitForState(page, s => s.tracks.length === 3);
 
-  assert.deepEqual(titles(state), ['Canonical', 'Linked']);
+  assert.deepEqual(titles(state), ['Canonical', 'Linked', 'Gone']);
   assert.equal(state.tracks[1].filePath, '/music/b.mp3');
+  assert.deepEqual(
+    state.tracks.map(item => Boolean(item.missing)),
+    [false, false, true],
+  );
   await toast(page, '1 saved track was not found.');
+  assert.deepEqual(await missingRows(page), ['Gone']);
+  await page.getByRole('button', { name: 'Play Gone (file not found)' }).waitFor();
+
+  // It stays in the saved playlist, and is looked for again at the next start.
+  await callPlayer(page, 'setVolume', [0.3]);
+  const { savedTracks } = JSON.parse((await tauri.waitForCall('save_persisted_state')).args.json);
+  assert.deepEqual([savedTracks[2].filePath, 'missing' in savedTracks[2]], ['/music/gone.mp3', false]);
+});
+
+test('playback skips the missing tracks, and a click finds those whose disk is back', async t => {
+  const files = ['/music/b.mp3', '/music/d.mp3'];
+  const saved = name => ({ src: `mplay3r://old/${name}`, title: name, filePath: `/music/${name}.mp3` });
+  const { page, tauri } = await open(t, {
+    tauri: desktop({ files, state: { savedTracks: ['a', 'b', 'c', 'd', 'e'].map(saved) } }),
+  });
+  const playing = title => waitForState(page, s => s.currentTrack?.title === title && s.currentTime > 0.1);
+  const click = title => page.locator('.mp-track', { hasText: title }).locator('.--mp-track-main').click();
+  await waitForState(page, s => s.tracks.length === 5);
+  assert.deepEqual(await missingRows(page), ['a', 'c', 'e']);
+
+  await callPlayer(page, 'play');
+  await playing('b');
+  await callPlayer(page, 'next');
+  await playing('d');
+  await callPlayer(page, 'next');
+  assert.equal((await waitForState(page, s => s.status === 'stopped')).currentTrack.title, 'd');
+
+  // Still missing: said so, and what is playing goes on.
+  await callPlayer(page, 'play');
+  await playing('d');
+  await click('c');
+  await toast(page, '"c" was not found.');
+  assert.equal((await callPlayer(page, 'getState')).status, 'playing');
+  assert.equal((await callPlayer(page, 'getState')).currentTrack.title, 'd');
+
+  files.push('/music/a.mp3', '/music/c.mp3');
+  const before = tauri.callsTo('resolve_audio_paths').length;
+  await click('c');
+  await playing('c');
+  assert.deepEqual(await missingRows(page), ['e']);
+  assert.deepEqual(tauri.callsTo('resolve_audio_paths')[before].args.paths, ['/music/a.mp3', '/music/c.mp3', '/music/e.mp3']);
+  await callPlayer(page, 'playTrack', [0]);
+  await playing('a');
+});
+
+test('a playlist with nothing but missing tracks plays none, then the first one added', async t => {
+  const { page } = await open(t, { tauri: desktop({ files: [], state: savedDesktopState }) });
+  await waitForState(page, s => s.tracks.length === 3);
+
+  await callPlayer(page, 'play');
+  await toast(page, '"Canonical" was not found.');
+  await callPlayer(page, 'next');
+  await callPlayer(page, 'removeTrack', [(await callPlayer(page, 'getState')).tracks[0].id]);
+  const { status, currentTrack, errorMessage } = await callPlayer(page, 'getState');
+  assert.deepEqual([status, currentTrack.title, errorMessage], ['stopped', 'Linked', undefined]);
+
+  await callPlayer(page, 'addTracks', [[track('new')]]);
+  await callPlayer(page, 'play');
+  await waitForState(page, s => s.currentTrack?.title === 'new' && s.currentTime > 0.1);
+});
+
+test('a missing track found after another one was chosen does not interrupt it', async t => {
+  const files = ['/music/a.mp3', '/music/b.mp3'];
+  const links = { '/music/link.mp3': '/music/b.mp3' };
+  const answer = desktop({ files, links, state: savedDesktopState });
+  let slow = 0;
+  const { page } = await open(t, {
+    tauri: async (cmd, args) => {
+      await pause(cmd === 'resolve_audio_paths' ? slow : 0);
+      return answer(cmd, args);
+    },
+  });
+  await waitForState(page, s => s.tracks.length === 3);
+  files.push('/music/gone.mp3');
+  slow = 600;
+
+  const search = callPlayer(page, 'playTrack', [2]);
+  await callPlayer(page, 'playTrack', [1]);
+  await search;
+
+  await waitForState(page, s => s.currentTrack.title === 'Linked' && s.currentTime > 0.1);
+  assert.deepEqual(await missingRows(page), []);
 });
 
 test('a player removed while it restores its playlist leaves the saved one alone', async t => {

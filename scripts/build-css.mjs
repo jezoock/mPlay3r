@@ -85,7 +85,8 @@ const compile = ({ source, destination }) => {
   let { css } = result;
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   if (result.sourceMap) {
-    const toRel = url => (url.startsWith('file:') ? path.relative(path.dirname(destination), fileURLToPath(url)).split(path.sep).join('/') : url);
+    const toRel = url =>
+      url.startsWith('file:') ? path.relative(path.dirname(destination), fileURLToPath(url)).split(path.sep).join('/') : url;
     const map = { ...result.sourceMap, file: path.basename(destination), sources: result.sourceMap.sources.map(toRel) };
     fs.writeFileSync(`${destination}.map`, JSON.stringify(map));
     css += `\n/*# sourceMappingURL=${path.basename(destination)}.map */`;

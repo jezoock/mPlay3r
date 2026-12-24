@@ -46,10 +46,7 @@ function timingSafeEqualHex(a: string, b: string): boolean {
 }
 
 /** Verifies binary or text payload bytes against an expected 64-char hex SHA-256 digest. */
-export async function verifySha256(
-  data: Uint8Array | ArrayBuffer | string,
-  expectedHex: string,
-): Promise<IntegrityCheckResult> {
+export async function verifySha256(data: Uint8Array | ArrayBuffer | string, expectedHex: string): Promise<IntegrityCheckResult> {
   const expected = expectedHex.trim().toLowerCase();
   if (!SHA256_HEX_RE.test(expected)) {
     return { ok: false, actual: '', expected };

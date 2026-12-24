@@ -15,32 +15,13 @@ jobs:
         with:
           node-version: 22
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Build CSS (strict)
         run: |
           npm run clean
-          set +e
-          out=$(npm run build:css -- --strict 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Build CSS failed::%s\n' "$msg"
-            exit $code
-          fi
+          .github/scripts/run-annotated.sh "Build CSS failed" npm run build:css -- --strict
       - name: Build Stencil targets (www, dist, custom elements)
-        run: |
-          set +e
-          out=$(npm run build:web 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Build Stencil failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Build Stencil failed" npm run build:web
       - name: Verify build outputs
         run: |
           test -s dist/css/minimal.css
@@ -54,84 +35,34 @@ jobs:
           test -s dist/components/mplay3r-app.js
           test -s loader/index.js
       - name: Check bundle weight budget
-        run: |
-          set +e
-          out=$(npm run check:size 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Bundle weight budget failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Bundle weight budget failed" npm run check:size
       - name: Check release readiness & GitHub Pages subpath safety
-        run: |
-          set +e
-          out=$(npm run check:release 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Release readiness check failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Release readiness check failed" npm run check:release
       - name: Typecheck
-        run: |
-          set +e
-          out=$(npm run typecheck 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Typecheck failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Typecheck failed" npm run typecheck
       - name: Lint TypeScript
-        run: |
-          set +e
-          out=$(npm run lint 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Lint TypeScript failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Lint TypeScript failed" npm run lint
       - name: Lint SCSS
-        run: |
-          set +e
-          out=$(npm run lint:css 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Lint SCSS failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Lint SCSS failed" npm run lint:css
+      - name: Check formatting
+        run: .github/scripts/run-annotated.sh "Format check failed" npm run format:check
       - name: Run unit tests
-        run: |
-          set +e
-          out=$(npm test 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Unit tests failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Unit tests failed" npm test
+      - name: Install Chromium for browser tests
+        run: .github/scripts/run-annotated.sh "Chromium install failed" npx playwright install --with-deps chromium
+      - name: Run browser tests
+        run: .github/scripts/run-annotated.sh "Browser tests failed" npm run test:browser
 
   desktop:
     name: Desktop Tauri v2 (Rust Check & Tests)
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned so that a new clippy release cannot break CI without a code change.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: clippy
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -144,26 +75,8 @@ jobs:
           mkdir -p www
           printf '<!doctype html><title>mPlay3r</title>\n' > www/index.html
       - name: Run Rust unit tests (portable, HTTP Range streaming, allowlist)
-        run: |
-          set +e
-          out=$(cargo test --manifest-path src-tauri/Cargo.toml 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Rust cargo test failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Rust cargo test failed" cargo test --manifest-path src-tauri/Cargo.toml
       - name: Verify Rust release-ready targets compile cleanly
-        run: |
-          set +e
-          out=$(cargo check --manifest-path src-tauri/Cargo.toml --all-targets 2>&1)
-          code=$?
-          printf '%s\n' "$out"
-          if [ $code -ne 0 ]; then
-            msg=$(printf '%s\n' "$out" | tail -n 80)
-            msg="${msg//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            printf '::error title=Rust cargo check failed::%s\n' "$msg"
-            exit $code
-          fi
+        run: .github/scripts/run-annotated.sh "Rust cargo check failed" cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Lint Rust (clippy, warnings are errors)
+        run: .github/scripts/run-annotated.sh "Rust clippy failed" cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

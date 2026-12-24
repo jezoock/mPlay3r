@@ -6,6 +6,7 @@ import type {
   DesktopAudioFile,
   LanShareServerConfig,
   LanShareServerStatus,
+  PickedPlaylistFile,
   PlatformBridge,
   WriteAudioTagsResult,
 } from './types';
@@ -60,9 +61,9 @@ export async function resolveDesktopAudioPaths(paths: string[]): Promise<Desktop
   return invokeTauri<DesktopAudioFile[]>('resolve_audio_paths', { paths });
 }
 
-/** Opens native dialog to pick an M3U/M3U8/PLS file and returns its filename & UTF-8 contents. */
-export async function pickDesktopPlaylistFile(): Promise<{ name: string; content: string } | null> {
-  return invokeTauri<{ name: string; content: string } | null>('pick_playlist_file');
+/** Opens native dialog to pick an M3U/M3U8/PLS file and returns its filename, folder & decoded contents. */
+export async function pickDesktopPlaylistFile(): Promise<PickedPlaylistFile | null> {
+  return invokeTauri<PickedPlaylistFile | null>('pick_playlist_file');
 }
 
 /** Saves an M3U8 playlist string through the native OS save dialog. */
@@ -98,11 +99,8 @@ export async function getLanShareStatus(): Promise<LanShareServerStatus | null> 
   return invokeTauri<LanShareServerStatus>('get_lan_share_status');
 }
 
-/** Writes ID3v2.3 text tags (TIT2/TPE1/TALB) atomically to an explicitly authorized local MP3 file. */
-export async function writeDesktopAudioTags(
-  filePath: string,
-  tags: AudioTagPatch,
-): Promise<WriteAudioTagsResult | null> {
+/** Writes ID3v2 text tags (TIT2/TPE1/TALB) atomically to an explicitly authorized local MP3 file. */
+export async function writeDesktopAudioTags(filePath: string, tags: AudioTagPatch): Promise<WriteAudioTagsResult | null> {
   return invokeTauri<WriteAudioTagsResult>('write_audio_tags', { path: filePath, tags });
 }
 

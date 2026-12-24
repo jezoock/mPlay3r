@@ -1,4 +1,9 @@
 import { getFileExtension } from './format';
+import { splitArtistTitle } from './internal';
+
+/** Upper bound on the bytes read for an ID3v2 tag, whatever size it announces. */
+const MAX_ID3V2_BYTES = 1024 * 1024;
+const ID3V1_BYTES = 128;
 
 export interface LocalTrackMetadata {
   title: string;
@@ -22,7 +27,8 @@ export function parseFilenameMetadata(nameOrUrl: string): LocalTrackMetadata {
     // Keep original string if URI decoding fails.
   }
 
-  const ext = getFileExtension(base);
+  // The query string is already gone: a `#` or `?` left here is part of the name.
+  const ext = getFileExtension(base.replace(/[?#]/g, '_'));
   const format = ext ? ext.toUpperCase() : undefined;
   let stem = ext ? base.slice(0, -(ext.length + 1)) : base;
 
@@ -41,16 +47,15 @@ export function parseFilenameMetadata(nameOrUrl: string): LocalTrackMetadata {
     return { title: base || 'Untitled Track', format };
   }
 
-  const separatorMatch = stem.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (separatorMatch) {
-    const artist = separatorMatch[1].trim();
-    const title = separatorMatch[2].trim();
-    if (artist && title) {
-      return { artist, title, format };
-    }
-  }
+  return { ...splitArtistTitle(stem), format };
+}
 
-  return { title: stem, format };
+/**
+ * Same as `parseFilenameMetadata` for a name that is not a URL: `#`, `?` and `%` are ordinary characters.
+ * Folders are still allowed (native paths).
+ */
+export function parseLocalFilenameMetadata(path: string): LocalTrackMetadata {
+  return parseFilenameMetadata(path.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F'));
 }
 
 /**
@@ -149,7 +154,9 @@ function parseId3v1(bytes: Uint8Array): Partial<LocalTrackMetadata> {
 }
 
 function readSyncSafeInt(bytes: Uint8Array, offset: number): number {
-  return ((bytes[offset] & 0x7f) << 21) | ((bytes[offset + 1] & 0x7f) << 14) | ((bytes[offset + 2] & 0x7f) << 7) | (bytes[offset + 3] & 0x7f);
+  return (
+    ((bytes[offset] & 0x7f) << 21) | ((bytes[offset + 1] & 0x7f) << 14) | ((bytes[offset + 2] & 0x7f) << 7) | (bytes[offset + 3] & 0x7f)
+  );
 }
 
 function readUint32BE(bytes: Uint8Array, offset: number): number {
@@ -181,7 +188,12 @@ function decodeId3TextFrame(frameData: Uint8Array): string {
     text = decodeLatin1(payload);
   }
 
-  return text.split('\u0000').join('').trim();
+  // A frame may hold several NUL-separated values (each with its own byte order mark in UTF-16).
+  return text
+    .split('\u0000')
+    .map(value => value.trim())
+    .filter(Boolean)
+    .join('; ');
 }
 
 function decodeLatin1(bytes: Uint8Array): string {
@@ -192,16 +204,15 @@ function decodeLatin1(bytes: Uint8Array): string {
   return out;
 }
 
-/** Extracts local metadata from a browser File (filename + optional local ID3 header slice). */
+/** Extracts local metadata from a browser File (filename + optional local ID3 tags). */
 export async function extractLocalFileMetadata(file: File): Promise<LocalTrackMetadata> {
-  const fromName = parseFilenameMetadata(file.name);
-  if (getFileExtension(file.name) !== 'mp3' || typeof file.slice !== 'function') {
+  const fromName = parseLocalFilenameMetadata(file.name);
+  if (fromName.format !== 'MP3' || typeof file.slice !== 'function') {
     return fromName;
   }
 
   try {
-    const headerSlice = await file.slice(0, Math.min(file.size, 65536)).arrayBuffer();
-    const tags = parseId3TagsFromBuffer(headerSlice);
+    const tags = await readFileTags(file);
     return {
       title: tags.title || fromName.title,
       artist: tags.artist || fromName.artist,
@@ -211,4 +222,20 @@ export async function extractLocalFileMetadata(file: File): Promise<LocalTrackMe
   } catch {
     return fromName;
   }
+}
+
+/** Reads the ID3v2 tag at the start of the file, completed by the ID3v1 tag at its end when needed. */
+async function readFileTags(file: File): Promise<Partial<LocalTrackMetadata>> {
+  const read = async (start: number, end: number) => new Uint8Array(await file.slice(start, end).arrayBuffer());
+
+  const header = await read(0, 10);
+  let v2: Partial<LocalTrackMetadata> = {};
+  if (header.length === 10 && header[0] === 0x49 && header[1] === 0x44 && header[2] === 0x33) {
+    const length = Math.min(10 + readSyncSafeInt(header, 6), MAX_ID3V2_BYTES, file.size);
+    v2 = parseId3v2(await read(0, length));
+  }
+  if ((v2.title && v2.artist) || file.size < ID3V1_BYTES) {
+    return v2;
+  }
+  return { ...parseId3v1(await read(file.size - ID3V1_BYTES, file.size)), ...v2 };
 }

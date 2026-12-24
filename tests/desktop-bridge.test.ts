@@ -86,7 +86,7 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
 
   it('invokes every Tauri v2 IPC command with the expected arguments and wires PlatformBridge + StorageAdapter', async () => {
     const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
-    let persistedJson: string | null = null;
+    let persistedJson = null as string | null;
 
     installMockTauri(async (cmd, args) => {
       calls.push({ cmd, args });
@@ -100,7 +100,7 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
         case 'resolve_audio_paths':
           return [{ path: '/music/saved.ogg', url: 'mplay3r://localhost/%2Fmusic%2Fsaved.ogg', name: 'saved.ogg' }];
         case 'pick_playlist_file':
-          return { name: 'mix.m3u8', content: '#EXTM3U\n/music/saved.ogg\n' };
+          return { name: 'mix.m3u8', content: '#EXTM3U\n/music/saved.ogg\n', dir: '/music' };
         case 'save_playlist_file':
           return true;
         case 'save_persisted_state':
@@ -168,6 +168,7 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
 
     const pickedPl = await bridge.pickPlaylistFile();
     assert.equal(pickedPl?.name, 'mix.m3u8');
+    assert.equal(pickedPl?.dir, '/music');
 
     const exported = await bridge.savePlaylistFile('#EXTM3U\n', 'portable.m3u8');
     assert.equal(exported, true);
@@ -273,13 +274,9 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
       permissions: string[];
     };
     assert.deepEqual(cap.windows, ['main']);
-    assert.ok(cap.permissions.includes('core:default'));
-    assert.ok(cap.permissions.includes('core:window:allow-start-dragging'));
-    assert.ok(cap.permissions.includes('core:window:allow-minimize'));
-    assert.ok(cap.permissions.includes('core:window:allow-close'));
-    assert.ok(cap.permissions.includes('core:window:allow-set-size'));
-    assert.ok(cap.permissions.includes('core:window:allow-set-always-on-top'));
-    assert.ok(cap.permissions.includes('dialog:default'));
+    // Any plugin of the page has these permissions too. Windows and files go through the commands of the application, which
+    // need none; Tauri itself starts the drag of `data-tauri-drag-region`.
+    assert.deepEqual(cap.permissions, ['core:default', 'core:window:allow-start-dragging']);
 
     const cargoToml = fs.readFileSync(path.join(tauriDir, 'Cargo.toml'), 'utf8');
     assert.match(cargoToml, /macos-private-api/, 'Cargo.toml must enable macos-private-api for transparent macOS windows');

@@ -5,14 +5,7 @@ import { parseId3TagsFromBuffer } from '../src/core/metadata';
 import { parsePlaylistContent, resolveTracksInput, serializeM3u } from '../src/core/playlist-io';
 import { PlaylistStore } from '../src/core/playlist-store';
 import type { PlayerSnapshot, Track } from '../src/core/types';
-import {
-  createMemoryPluginStorage,
-  PluginHost,
-  PluginIntegrityError,
-  PluginPermissionError,
-  PluginStore,
-  sha256Hex,
-} from '../src/plugins';
+import { createMemoryPluginStorage, PluginHost, PluginIntegrityError, PluginPermissionError, PluginStore, sha256Hex } from '../src/plugins';
 import type { MPlay3rPlugin, PluginHostAdapter, PluginManifest } from '../src/plugins';
 
 function createMockAudioEnv() {
@@ -239,9 +232,7 @@ function createIntegratedRuntime(registryFetcher: typeof fetch) {
   return { env, engine, playlist, host, store, notifications };
 }
 
-async function createSignedRegistry(
-  bundles: Array<{ file: string; manifest: PluginManifest; source: string }>,
-): Promise<{
+async function createSignedRegistry(bundles: Array<{ file: string; manifest: PluginManifest; source: string }>): Promise<{
   fetcher: typeof fetch;
   tamperFile(file: string, nextSource: string): void;
 }> {
@@ -436,10 +427,7 @@ describe('PR #19 — End-to-End Core ↔ Addons Integration Suite', () => {
 
     // 2. Flip a single byte in tampered.js and verify SHA-256 blocks loading BEFORE execution
     signed.tamperFile('tampered.js', `${tamperedOriginal}\nglobalThis.__SHOULD_NOT_RUN__ = true;\n`);
-    await assert.rejects(
-      () => store.installFromCatalog(byId.get('mplay3r.tampered')!, host),
-      PluginIntegrityError,
-    );
+    await assert.rejects(() => store.installFromCatalog(byId.get('mplay3r.tampered')!, host), PluginIntegrityError);
     assert.equal(host.getPlugin('mplay3r.tampered'), undefined);
     assert.equal((globalThis as { __SHOULD_NOT_RUN__?: boolean }).__SHOULD_NOT_RUN__, undefined);
 
@@ -558,11 +546,7 @@ describe('PR #19 — End-to-End Core ↔ Addons Integration Suite', () => {
       return frame;
     };
 
-    const frames = [
-      makeFrame('TIT2', 'Été — Cœur'),
-      makeFrame('TPE1', 'Daft Punk'),
-      makeFrame('TALB', 'Discovery (Édition Spéciale)'),
-    ];
+    const frames = [makeFrame('TIT2', 'Été — Cœur'), makeFrame('TPE1', 'Daft Punk'), makeFrame('TALB', 'Discovery (Édition Spéciale)')];
     const bodySize = frames.reduce((sum, f) => sum + f.length, 0);
     const audioTail = new Uint8Array([0xff, 0xfb, 0x90, 0x64]);
     const file = new Uint8Array(10 + bodySize + audioTail.length);
@@ -594,7 +578,7 @@ describe('PR #19 — End-to-End Core ↔ Addons Integration Suite', () => {
     const originalFetch = globalThis.fetch;
     const requestedUrls: string[] = [];
 
-    const strictBrowserFetch = (async function (this: unknown, input: RequestInfo | URL): Promise<Response> {
+    const strictBrowserFetch = async function (this: unknown, input: RequestInfo | URL): Promise<Response> {
       if (this !== globalThis) {
         throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
       }
@@ -612,7 +596,7 @@ describe('PR #19 — End-to-End Core ↔ Addons Integration Suite', () => {
         });
       }
       return new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }) as typeof fetch;
+    } as typeof fetch;
 
     globalThis.fetch = strictBrowserFetch;
     try {

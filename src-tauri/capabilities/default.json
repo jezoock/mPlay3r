@@ -3,13 +3,5 @@
   "identifier": "default",
   "description": "Least-privilege capability for mPlay3r desktop window",
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "core:window:allow-start-dragging",
-    "core:window:allow-minimize",
-    "core:window:allow-close",
-    "core:window:allow-set-size",
-    "core:window:allow-set-always-on-top",
-    "dialog:default"
-  ]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

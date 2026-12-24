@@ -201,9 +201,11 @@
     font-weight: 600;
   }
 
-  &__size {
+  &__size,
+  &__source {
     font-size: 0.72rem;
     color: var(--mp-text-muted);
+    overflow-wrap: anywhere;
   }
 
   &__card-desc {
@@ -235,10 +237,62 @@
     word-break: break-all;
   }
 
+  // Messages of registries and plugins have no size limit: they scroll.
+  &__notice,
+  &__card-error,
+  &__empty {
+    max-height: 4.5em;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+
+  &__notice,
+  &__card-error {
+    margin: 0;
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    // The plain red is too dark to read on the dark palettes.
+    color: color-mix(in sRGB, var(--ds-color-status-error) 60%, var(--mp-text));
+  }
+
   &__empty {
     margin: 0.75rem 0;
     text-align: center;
     font-size: 0.8125rem;
     color: var(--mp-text-muted);
+  }
+
+  &__consent {
+    width: min(28rem, 100vw - 2rem);
+    max-height: calc(100vh - 2rem);
+    padding: 1rem;
+    border: 1px solid var(--mp-border);
+    border-radius: 6px;
+    background-color: var(--mp-surface);
+    color: var(--mp-text);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+
+    &[open] {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 1rem;
+    }
+
+    .mp-store__actions {
+      flex-shrink: 0;
+      justify-content: flex-end;
+    }
+  }
+
+  &__consent-text {
+    overflow: auto;
+    overflow-wrap: anywhere;
   }
 }

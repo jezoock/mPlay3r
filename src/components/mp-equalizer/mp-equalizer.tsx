@@ -1,10 +1,7 @@
 import { Component, Event, EventEmitter, h, Host, Prop } from '@stencil/core';
 import { DEFAULT_EQUALIZER_STATE, EQ_BAND_LABELS, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, formatDb } from '../../core';
 import type { EqualizerState } from '../../core';
-
-interface RangeHostRef extends HTMLElement {
-  refresh?: () => Promise<void>;
-}
+import type { RangeHostRef } from '../range-host';
 
 /**
  * Classic 10-band Winamp graphic equalizer (60Hz .. 16kHz) + Preamp.
@@ -137,12 +134,7 @@ export class MpEqualizer {
               </option>
             </ds-select>
 
-            <ds-trigger
-              mods="mp-pill"
-              target={this.playerTarget}
-              action="resetEqualizer"
-              label="Reset equalizer to flat"
-            >
+            <ds-trigger mods="mp-pill" target={this.playerTarget} action="resetEqualizer" label="Reset equalizer to flat">
               Reset
             </ds-trigger>
           </div>
@@ -168,11 +160,7 @@ export class MpEqualizer {
           <div class="mp-equalizer__fader --preamp">
             <span class="mp-equalizer__value">{formatDb(preamp).replace(' dB', '')}</span>
             <div class="mp-equalizer__slider-wrap" onDblClick={() => this.mpPreampChange.emit(0)}>
-              <ds-range
-                mods="vertical"
-                formatter={this.dbFormatter}
-                ref={el => (this.preampRangeEl = el as unknown as RangeHostRef)}
-              >
+              <ds-range mods="vertical" formatter={this.dbFormatter} ref={el => (this.preampRangeEl = el as unknown as RangeHostRef)}>
                 <input
                   type="range"
                   min={String(EQ_MIN_DB)}

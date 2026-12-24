@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Build production web & embed demo
         run: npm run build
       - name: Verify bundle size & release readiness

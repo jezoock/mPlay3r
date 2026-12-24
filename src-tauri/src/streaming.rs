@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -37,7 +38,25 @@ pub fn mime_for_audio(path: &Path) -> &'static str {
 }
 
 /// Parses a single HTTP `Range: bytes=start-end` header into inclusive `(start, end)` bounds.
+///
+/// Shortens long ranges, for answers that are built in memory.
 pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
+    parse_capped_byte_range(header, total_len, MAX_RANGE_CHUNK_BYTES, MAX_EXPLICIT_RANGE_BYTES)
+}
+
+/// Same as [`parse_byte_range`] without shortening anything, for servers that send files block by block.
+///
+/// WebKitGTK does not always ask for the rest of a shortened range: tracks then end early or cannot seek.
+pub fn parse_full_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
+    parse_capped_byte_range(header, total_len, u64::MAX, u64::MAX)
+}
+
+fn parse_capped_byte_range(
+    header: &str,
+    total_len: u64,
+    max_open_len: u64,
+    max_explicit_len: u64,
+) -> Option<(u64, u64)> {
     if total_len == 0 {
         return None;
     }
@@ -51,7 +70,7 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
         if suffix == 0 {
             return None;
         }
-        let capped = suffix.min(MAX_EXPLICIT_RANGE_BYTES);
+        let capped = suffix.min(max_explicit_len);
         let start = total_len.saturating_sub(capped);
         return Some((start, total_len - 1));
     }
@@ -62,7 +81,7 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
     }
     let requested_end = if end_str.is_empty() {
         start
-            .saturating_add(MAX_RANGE_CHUNK_BYTES - 1)
+            .saturating_add(max_open_len - 1)
             .min(total_len - 1)
     } else {
         let parsed_end = end_str.parse::<u64>().ok()?;
@@ -70,7 +89,7 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
             return None;
         }
         parsed_end
-            .min(start.saturating_add(MAX_EXPLICIT_RANGE_BYTES - 1))
+            .min(start.saturating_add(max_explicit_len - 1))
             .min(total_len - 1)
     };
     Some((start, requested_end))
@@ -87,7 +106,19 @@ pub fn read_file_chunk(path: &Path, start: u64, end: u64) -> Result<Vec<u8>, std
 }
 
 /// Recursively discovers supported audio files in deterministic sorted order.
+///
+/// Symbolic links are followed, but each real folder is visited only once, so link loops terminate.
 pub fn scan_folder_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    scan_unvisited_folder(dir, &mut HashSet::new(), out);
+}
+
+fn scan_unvisited_folder(dir: &Path, visited: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    let Ok(canonical) = fs::canonicalize(dir) else {
+        return;
+    };
+    if !visited.insert(canonical) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -97,7 +128,7 @@ pub fn scan_folder_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     children.sort();
     for path in children {
         if path.is_dir() {
-            scan_folder_recursive(&path, out);
+            scan_unvisited_folder(&path, visited, out);
         } else if is_supported_audio(&path) {
             out.push(path);
         }
@@ -155,6 +186,17 @@ mod tests {
     }
 
     #[test]
+    fn full_byte_ranges_are_never_shortened() {
+        let total = 50_000_000;
+        assert_eq!(parse_full_byte_range("bytes=0-", total), Some((0, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=7-", total), Some((7, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=7-49999999", total), Some((7, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=-40000000", total), Some((10_000_000, total - 1)));
+        assert_eq!(parse_full_byte_range("bytes=0-99", total), Some((0, 99)));
+        assert_eq!(parse_full_byte_range("bytes=50000000-", total), None);
+    }
+
+    #[test]
     fn reads_exact_byte_chunks_from_disk() {
         let dir = temp_dir("chunk");
         let file_path = dir.join("sample.wav");
@@ -186,5 +228,71 @@ mod tests {
         assert_eq!(names, vec!["02-beta.mp3", "01-alpha.FLAC"]);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    fn file_names(paths: &[PathBuf]) -> Vec<String> {
+        paths
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_visits_a_symlink_loop_only_once() {
+        let root = temp_dir("one_loop");
+        fs::write(root.join("song.mp3"), b"").unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+
+        let mut found = Vec::new();
+        scan_folder_recursive(&root, &mut found);
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(file_names(&found), vec!["song.mp3"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_terminates_with_two_symlink_loops() {
+        let root = temp_dir("two_loops");
+        fs::write(root.join("song.mp3"), b"").unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop-a")).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop-b")).unwrap();
+
+        // Two loops grow exponentially when followed blindly, so the scan runs on its own thread.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let scan_root = root.clone();
+        std::thread::spawn(move || {
+            let mut found = Vec::new();
+            scan_folder_recursive(&scan_root, &mut found);
+            let _ = tx.send(found);
+        });
+        let found = rx.recv_timeout(std::time::Duration::from_secs(8));
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(file_names(&found.expect("scan did not terminate")), vec!["song.mp3"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_follows_a_symlink_to_another_folder_in_sorted_order() {
+        let root = temp_dir("link_root");
+        let other = temp_dir("link_target");
+        fs::write(other.join("linked.flac"), b"").unwrap();
+        fs::write(root.join("a.mp3"), b"").unwrap();
+        fs::write(root.join("z.mp3"), b"").unwrap();
+        std::os::unix::fs::symlink(&other, root.join("m-link")).unwrap();
+
+        let mut found = Vec::new();
+        scan_folder_recursive(&root, &mut found);
+
+        assert_eq!(
+            found,
+            vec![root.join("a.mp3"), root.join("m-link").join("linked.flac"), root.join("z.mp3")]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
     }
 }

@@ -1,9 +1,12 @@
-import { Component, Event, EventEmitter, h, Host, Prop, State } from '@stencil/core';
+import { Component, Element, Event, EventEmitter, h, Host, Prop, State } from '@stencil/core';
 import type { PluginHost } from '../../plugins/host';
-import { DEFAULT_PLUGIN_REGISTRY_URL, filterStoreCatalog, formatByteSize } from '../../plugins/registry';
+import { DEFAULT_PLUGIN_REGISTRY_URL, describePluginSource, filterStoreCatalog, formatByteSize } from '../../plugins/registry';
+import type { StoreInstallOptions } from '../../plugins/install';
 import type { StoreCatalogItem } from '../../plugins/registry';
 import { PluginStore } from '../../plugins/store';
+import type { CatalogRefreshResult } from '../../plugins/store';
 import type { InstalledPluginRecord, PluginCategory, PluginDisposer } from '../../plugins/types';
+import { CORE_VERSION } from '../../core/internal';
 
 const STORE_CATEGORIES: Array<{ id: PluginCategory | 'all'; label: string }> = [
   { id: 'all', label: 'All' },
@@ -15,20 +18,53 @@ const STORE_CATEGORIES: Array<{ id: PluginCategory | 'all'; label: string }> = [
   { id: 'theme', label: 'Themes' },
 ];
 
+/** One load of the catalog, which may outlive the panel which started it. */
+interface CatalogLoad {
+  registries: string;
+  done: boolean;
+  errors: CatalogRefreshResult['errors'];
+  /** No registry gave a catalog: the next opening tries again. */
+  failed: boolean;
+}
+
+/** What a player keeps between two openings of its Store. */
+interface Shelf {
+  setup: string;
+  store: PluginStore;
+  load?: CatalogLoad;
+  /** Updates the open panel, if any. */
+  show?: () => void;
+}
+
+/** The whole reason of a failed activation is in the card of the plugin. */
+const brief = (reason = 'unknown error') => (reason.length > 160 ? `${reason.slice(0, 160)}…` : reason);
+
+const cardError = (reason?: string) =>
+  reason && (
+    <p class="mp-store__card-error" tabindex="0">
+      {reason}
+    </p>
+  );
+
+/** By plugin host: each player has its own, and gets a new one after a removal from the page. */
+const shelves = new WeakMap<object, Shelf>();
+
 /**
  * Integrated Phase 2 Plugin Store built with dot-stash (`ds-badge`, `ds-icon`, `ds-toggle`, `ds-trigger`).
- * Lazy-loaded only when the user opens the Store panel (0 KB on initial player load).
+ * The lazy build only downloads it when the Store is opened; `dist/components` imports it along with the player.
  */
 @Component({
   tag: 'mp-store',
   styleUrl: 'mp-store.scss',
 })
 export class MpStore {
+  @Element() el!: HTMLElement;
+
   @Prop() playerTarget!: string;
   @Prop() pluginHost?: PluginHost;
   @Prop() store?: PluginStore;
   @Prop() registries?: string[];
-  @Prop() coreVersion = '0.1.0';
+  @Prop() coreVersion = CORE_VERSION;
 
   @Event() mpStoreNotify!: EventEmitter<{ message: string; variant?: '' | 'success' | 'warning' | 'error' }>;
 
@@ -42,62 +78,148 @@ export class MpStore {
   @State() expandedId = '';
   @State() loading = false;
   @State() busyPluginId = '';
-  @State() statusError = '';
+  @State() errors: CatalogRefreshResult['errors'] = [];
 
-  private activeStore!: PluginStore;
+  private shelf?: Shelf;
+  private attached = false;
   private unsubscribeHost?: PluginDisposer;
   private localFileInputEl?: HTMLInputElement;
+  /** Where the focus goes once an installation is over: the button used is disabled meanwhile, or replaced. */
+  private focusArea?: Element | null;
 
-  async componentWillLoad() {
-    this.activeStore =
-      this.store ??
-      new PluginStore({
-        coreVersion: this.coreVersion,
-        initialRegistries: this.registries,
-      });
-
-    if (this.pluginHost) {
-      this.installedPlugins = this.pluginHost.getPlugins();
-      this.unsubscribeHost = this.pluginHost.subscribe(() => {
-        this.installedPlugins = this.pluginHost?.getPlugins() ?? [];
-        this.catalogItems = this.activeStore.buildCatalogItems(this.installedPlugins);
-      });
+  /** Runs before the first load, then alone each time the player is moved in the page. */
+  connectedCallback() {
+    this.attached = true;
+    this.unsubscribeHost?.();
+    this.unsubscribeHost = this.pluginHost?.subscribe(this.syncInstalled);
+    if (this.shelf) {
+      this.shelf.show = this.showLoad;
     }
+    this.showLoad();
+  }
 
-    this.registryUrls = await this.activeStore.getRegistryUrls();
-    await this.refresh();
+  /** Never waits for the network: the panel is displayed first. */
+  componentWillLoad() {
+    const setup = JSON.stringify([this.coreVersion, this.registries]);
+    const key = this.store ?? this.pluginHost ?? this;
+    let shelf = shelves.get(key);
+    if (shelf?.setup !== setup) {
+      const store = this.store ?? new PluginStore({ coreVersion: this.coreVersion, initialRegistries: this.registries });
+      shelves.set(key, (shelf = { setup, store }));
+    }
+    this.shelf = shelf;
+    if (this.attached) {
+      shelf.show = this.showLoad;
+    }
+    this.loading = true;
+    this.showLoad();
+    void this.openCatalog(shelf);
+  }
+
+  componentDidRender() {
+    if (this.focusArea && !this.busyPluginId) {
+      if (document.activeElement === document.body) {
+        this.focusArea.querySelector<HTMLElement>('button:enabled, input')?.focus({ preventScroll: true });
+      }
+      this.focusArea = undefined;
+    }
   }
 
   disconnectedCallback() {
+    this.attached = false;
+    // An unanswered question is a refusal.
+    this.el.querySelector('dialog')?.close();
     this.unsubscribeHost?.();
+    if (this.shelf?.show === this.showLoad) {
+      this.shelf.show = undefined;
+    }
+  }
+
+  private syncInstalled = () => {
+    this.installedPlugins = this.pluginHost?.getPlugins() ?? [];
+    this.catalogItems = this.shelf?.store.buildCatalogItems(this.installedPlugins) ?? [];
+  };
+
+  private showLoad = () => {
+    const load = this.shelf?.load;
+    if (load) {
+      this.loading = !load.done;
+      this.errors = load.errors;
+    }
+    this.syncInstalled();
+  };
+
+  /** Reuses the last load of the player, still running or not, unless it failed or the registries changed. */
+  private async openCatalog(shelf: Shelf) {
+    this.registryUrls = await shelf.store.getRegistryUrls();
+    const load = shelf.load;
+    if (!load || load.registries !== JSON.stringify(this.registryUrls) || load.failed) {
+      await this.refresh();
+    } else {
+      this.showLoad();
+    }
   }
 
   private refresh = async () => {
-    this.loading = true;
-    this.statusError = '';
-    try {
-      const result = await this.activeStore.refreshCatalog(this.installedPlugins);
-      this.catalogItems = result.items;
-      if (result.errors.length > 0 && result.items.length === 0) {
-        this.statusError = result.errors.map(e => `${e.url}: ${e.message}`).join(' · ');
+    const shelf = this.shelf!;
+    const load: CatalogLoad = { registries: JSON.stringify(this.registryUrls), done: false, errors: [], failed: false };
+    shelf.load = load;
+    // Only the last load is displayed, by the panel open at that moment.
+    const publish = () => {
+      if (shelf.load === load) {
+        shelf.show?.();
       }
+    };
+    publish();
+    try {
+      const result = await shelf.store.refreshCatalog(this.installedPlugins, partial => {
+        load.errors = partial.errors;
+        publish();
+      });
+      load.errors = result.errors;
+      load.failed = result.errors.length > 0 && !result.answered;
     } catch (error) {
-      this.statusError = error instanceof Error ? error.message : String(error);
-    } finally {
-      this.loading = false;
+      load.errors = [{ url: 'Catalog', message: error instanceof Error ? error.message : String(error) }];
+      load.failed = true;
     }
+    load.done = true;
+    publish();
   };
 
-  private handleInstall = async (item: StoreCatalogItem) => {
-    if (!this.pluginHost || this.busyPluginId) {
+  /** Runs an installation, which asks the user when needed. A refusal is not an error. */
+  private async install(id: string, area: Element | null | undefined, run: (options: StoreInstallOptions) => Promise<void>) {
+    let refused = false;
+    this.busyPluginId = id;
+    this.focusArea = area;
+    try {
+      await run({
+        confirm: async request => {
+          const { askPluginConsent } = await import('./plugin-consent');
+          refused = !this.attached || !(await askPluginConsent(this.el, request));
+          return !refused;
+        },
+      });
+    } catch (error) {
+      this.mpStoreNotify.emit({
+        message: error instanceof Error ? error.message : 'Failed to install plugin.',
+        variant: refused ? '' : 'error',
+      });
+    } finally {
+      this.busyPluginId = '';
+    }
+  }
+
+  private handleInstall = async (item: StoreCatalogItem, event: globalThis.Event) => {
+    const { pluginHost } = this;
+    if (!pluginHost || this.busyPluginId) {
       return;
     }
-    this.busyPluginId = item.manifest.id;
-    try {
-      const record = await this.activeStore.installFromCatalog(item, this.pluginHost);
+    const area = (event.currentTarget as HTMLElement).closest('.mp-store__card-controls');
+    await this.install(item.manifest.id, area, async options => {
+      const record = await this.shelf!.store.installFromCatalog(item, pluginHost, options);
       if (record.status === 'error') {
         this.mpStoreNotify.emit({
-          message: `Installed "${item.manifest.name}" with activation error: ${record.lastError || 'unknown error'}`,
+          message: `Installed "${item.manifest.name}" with activation error: ${brief(record.lastError)}`,
           variant: 'warning',
         });
       } else {
@@ -108,14 +230,7 @@ export class MpStore {
           variant: 'success',
         });
       }
-    } catch (error) {
-      this.mpStoreNotify.emit({
-        message: error instanceof Error ? error.message : 'Failed to install plugin.',
-        variant: 'error',
-      });
-    } finally {
-      this.busyPluginId = '';
-    }
+    });
   };
 
   private handleToggleEnabled = async (pluginId: string, enabled: boolean) => {
@@ -126,7 +241,7 @@ export class MpStore {
       if (enabled) {
         const rec = await this.pluginHost.enable(pluginId);
         if (rec.status === 'error') {
-          this.mpStoreNotify.emit({ message: rec.lastError || 'Plugin activation failed.', variant: 'error' });
+          this.mpStoreNotify.emit({ message: brief(rec.lastError || 'Plugin activation failed.'), variant: 'error' });
         }
       } else {
         await this.pluginHost.disable(pluginId);
@@ -147,25 +262,20 @@ export class MpStore {
   private handleLocalImportChange = async (event: globalThis.Event) => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file || !this.pluginHost) {
+    const { pluginHost } = this;
+    if (!file || !pluginHost || this.busyPluginId) {
       return;
     }
-    this.busyPluginId = '__local__';
-    try {
-      const record = await this.activeStore.installFromLocalFile(file, this.pluginHost);
+    await this.install('__local__', this.el.querySelector('.mp-store__actions'), async options => {
+      const record = await this.shelf!.store.installFromLocalFile(file, pluginHost, options);
+      const failed = record.status === 'error';
+      const imported = `Imported "${record.manifest.name}" v${record.manifest.version}`;
       this.mpStoreNotify.emit({
-        message: `Imported "${record.manifest.name}" v${record.manifest.version}`,
-        variant: record.status === 'error' ? 'warning' : 'success',
+        message: failed ? `${imported} with activation error: ${brief(record.lastError)}` : imported,
+        variant: failed ? 'warning' : 'success',
       });
-    } catch (error) {
-      this.mpStoreNotify.emit({
-        message: error instanceof Error ? error.message : 'Local plugin import failed.',
-        variant: 'error',
-      });
-    } finally {
-      input.value = '';
-      this.busyPluginId = '';
-    }
+    });
+    input.value = '';
   };
 
   private handleAddRegistry = async (event: globalThis.Event) => {
@@ -174,9 +284,9 @@ export class MpStore {
       return;
     }
     try {
-      this.registryUrls = await this.activeStore.addRegistryUrl(this.newRegistryUrl);
+      this.registryUrls = await this.shelf!.store.addRegistryUrl(this.newRegistryUrl);
       this.newRegistryUrl = '';
-      await this.refresh();
+      void this.refresh();
       this.mpStoreNotify.emit({ message: 'Registry added', variant: 'success' });
     } catch (error) {
       this.mpStoreNotify.emit({
@@ -187,7 +297,7 @@ export class MpStore {
   };
 
   private handleRemoveRegistry = async (url: string) => {
-    this.registryUrls = await this.activeStore.removeRegistryUrl(url);
+    this.registryUrls = await this.shelf!.store.removeRegistryUrl(url);
     await this.refresh();
   };
 
@@ -198,6 +308,10 @@ export class MpStore {
     });
     const catalogIds = new Set(this.catalogItems.map(item => item.manifest.id));
     const localOnly = this.installedPlugins.filter(rec => !catalogIds.has(rec.manifest.id));
+    const problems = this.errors.map(e => `${e.url}: ${e.message}`).join(' · ');
+    const unreachable = Boolean(problems) && !this.loading && this.catalogItems.length === 0;
+    // Until the first answer, the plugins of a registry cannot be told from the local ones.
+    const awaiting = this.loading && this.catalogItems.length === 0;
 
     return (
       <Host class="mp-store" role="region" aria-label="Plugin Store">
@@ -253,7 +367,7 @@ export class MpStore {
               {this.registryUrls.map(url => (
                 <li class="mp-store__registry-item" key={url}>
                   <span class="mp-store__registry-url" title={url}>
-                    {url === DEFAULT_PLUGIN_REGISTRY_URL ? 'Official (mPlay3r-addons)' : url}
+                    {describePluginSource({ registryUrl: url })}
                   </span>
                   {url !== DEFAULT_PLUGIN_REGISTRY_URL && (
                     <button
@@ -313,6 +427,12 @@ export class MpStore {
           </div>
         </div>
 
+        {problems && !unreachable && (
+          <p class="mp-store__notice" role="status">
+            Registry problem: {problems}
+          </p>
+        )}
+
         <div class="mp-store__list">
           {localOnly.map(rec => (
             <article class="mp-store__card" key={`local:${rec.manifest.id}`}>
@@ -320,7 +440,7 @@ export class MpStore {
                 <div class="mp-store__card-title-row">
                   <span class="mp-store__card-title">{rec.manifest.name}</span>
                   <ds-badge type="neutral">v{rec.manifest.version}</ds-badge>
-                  <ds-badge type="info">Local</ds-badge>
+                  <ds-badge type="info">{this.loading || rec.registryUrl ? 'Installed' : 'Local'}</ds-badge>
                 </div>
                 <div class="mp-store__card-controls">
                   <ds-toggle
@@ -343,17 +463,21 @@ export class MpStore {
                 </div>
               </div>
               <p class="mp-store__card-desc">{rec.manifest.description}</p>
+              {cardError(rec.lastError)}
+              <span class="mp-store__source">From {describePluginSource(rec)}</span>
             </article>
           ))}
 
-          {this.statusError && filtered.length === 0 ? (
-            <p class="mp-store__empty">Unable to reach registry ({this.statusError}). You can still import a local .zip plugin.</p>
-          ) : filtered.length === 0 && localOnly.length === 0 ? (
+          {unreachable ? (
+            <p class="mp-store__empty">Unable to reach registry ({problems}). You can still import a local .zip plugin.</p>
+          ) : filtered.length === 0 && (localOnly.length === 0 || awaiting) ? (
             <p class="mp-store__empty">{this.loading ? 'Loading verified catalog…' : 'No matching plugins found.'}</p>
           ) : (
             filtered.map(item => {
               const { manifest } = item;
               const isInstalled = item.status !== 'available';
+              const installed = this.installedPlugins.find(rec => rec.manifest.id === manifest.id);
+              const source = describePluginSource(item);
               const isBusy = this.busyPluginId === manifest.id;
               const isExpanded = this.expandedId === manifest.id;
 
@@ -373,7 +497,7 @@ export class MpStore {
                           type="button"
                           class="mp-store__btn --primary"
                           disabled={!item.compatible || isBusy}
-                          onClick={() => void this.handleInstall(item)}
+                          onClick={event => void this.handleInstall(item, event)}
                         >
                           <ds-icon type="download" />
                           <span>{isBusy ? 'Verifying…' : 'Install'}</span>
@@ -386,7 +510,7 @@ export class MpStore {
                               type="button"
                               class="mp-store__btn --primary"
                               disabled={!item.compatible || isBusy}
-                              onClick={() => void this.handleInstall(item)}
+                              onClick={event => void this.handleInstall(item, event)}
                             >
                               <span>{isBusy ? 'Updating…' : `Update v${manifest.version}`}</span>
                             </button>
@@ -416,11 +540,10 @@ export class MpStore {
                   </div>
 
                   <p class="mp-store__card-desc">{manifest.description}</p>
+                  {cardError(installed?.lastError)}
 
                   <div class="mp-store__card-meta">
-                    {!item.compatible && (
-                      <ds-badge type="warning">Requires mPlay3r ≥ {manifest.minCoreVersion}</ds-badge>
-                    )}
+                    {!item.compatible && <ds-badge type="warning">Requires mPlay3r ≥ {manifest.minCoreVersion}</ds-badge>}
                     <button
                       type="button"
                       class="mp-store__details-btn"
@@ -429,6 +552,11 @@ export class MpStore {
                     >
                       {isExpanded ? 'Hide details' : `Permissions (${manifest.permissions.length})`}
                     </button>
+                    <span class="mp-store__source">
+                      {installed && item.sourceChanged
+                        ? `Installed from ${describePluginSource(installed)}${item.updateAvailable ? ` · v${manifest.version} comes from ${source}` : ''}`
+                        : `From ${source}`}
+                    </span>
                   </div>
 
                   {isExpanded && (

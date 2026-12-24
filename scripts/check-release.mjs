@@ -1,10 +1,11 @@
 // Release-readiness & GitHub Pages subpath verifier for mPlay3r.
 // Checks version parity across package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json,
-// CORE_VERSION in mplay3r-app.tsx, CHANGELOG.md, and validates subpath-safe PWA/Embed asset URLs.
+// CORE_VERSION in src/core/internal.ts, CHANGELOG.md, and validates subpath-safe PWA/Embed asset URLs.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderServiceWorker } from './build-sw.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -25,8 +26,8 @@ export function collectReleaseChecks() {
   const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
   const tauriVersion = tauriConf.version;
 
-  const appTsx = readText('src/components/mplay3r-app/mplay3r-app.tsx');
-  const coreMatch = /const\s+CORE_VERSION\s*=\s*'([^']+)'/.exec(appTsx);
+  const internalTs = readText('src/core/internal.ts');
+  const coreMatch = /const\s+CORE_VERSION\s*=\s*'([^']+)'/.exec(internalTs);
   const coreVersion = coreMatch?.[1];
 
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pkgVersion || '')) {
@@ -75,6 +76,14 @@ export function collectReleaseChecks() {
   const sw = readText('src/sw.js');
   if (sw.includes("'/css/") || sw.includes("'/icons/") || sw.includes("'/manifest.webmanifest'")) {
     errors.push('src/sw.js contains root-absolute cache entries; use relative "./..." paths');
+  }
+
+  // release.yml also runs this check before building: only verify a build that exists.
+  if (fs.existsSync(path.join(root, 'www/build'))) {
+    const built = fs.existsSync(path.join(root, 'www/sw.js')) ? readText('www/sw.js') : '';
+    if (built !== renderServiceWorker()) {
+      errors.push('www/sw.js does not match the files of www/: run "npm run build" (scripts/build-sw.mjs must follow stencil build)');
+    }
   }
 
   return {

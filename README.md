@@ -3,6 +3,7 @@
 Lightweight, Winamp-inspired audio player built with **StencilJS**, **[dot-stash](https://github.com/jezoock/dot-stash)**, **Web Audio API**, and **Tauri v2**.
 
 One tiny codebase produces:
+
 - **Standalone Web App / PWA** (`www/`)
 - **Embeddable Web Component** (`<mplay3r-app>`, usable in any HTML, React, Vue, or Angular app)
 - **Portable Desktop Binary** (single executable + `portable.flag` / `./data/`)
@@ -17,7 +18,7 @@ One tiny codebase produces:
 - **Playlist manager**: Open files, open folders, Drag & Drop anywhere on the player, instant search/filter, accessible keyboard & button reordering (`ds-sortable`), Import `.m3u` / `.m3u8` / `.pls`, Export `.m3u8`, and offline local filename + ID3v1/ID3v2 tag reading (zero network calls).
 - **Minimalist theme with 5 live color schemes**: `obsidian`, `slate`, `amber`, `emerald`, and `sand`, powered by `dot-stash` scoped SCSS design tokens.
 - **Built for theming with `ds-trigger`**: Every player control uses `<ds-trigger target="#mplay3r" action="...">` invoking public `@Method()`s on `<mplay3r-app>` — including a `headless` mode for Phase 2 radical themes.
-- **Keyboard shortcuts**: `Space` Play/Pause, `Z` Prev, `X` Play, `C` Pause, `V` Stop, `B` Next, `S` Shuffle, `R` Repeat, `M` Mute, `←`/`→` Seek ±5s, `↑`/`↓` Volume ±5%.
+- **Keyboard shortcuts**: `Space` Play/Pause, `Z` Prev, `X` Play, `C` Pause / resume (toggle), `V` Stop, `B` Next, `S` Shuffle, `R` Repeat, `M` Mute, `←`/`→` Seek ±5s, `↑`/`↓` Volume ±5%.
 
 ---
 
@@ -31,13 +32,16 @@ One tiny codebase produces:
 ## Project Status
 
 - **Phase 1 (completed)**: Base player without plugins or scraping — transport, playlist, 10-band EQ, minimalist theme with 5 color palettes, Web/PWA + Embeddable Web Component + Tauri v2 Desktop (portable & installable).
-- **Phase 2 (completed)**: Sandboxed Plugin SDK (`mplay3r/plugin-sdk`), lazy-loaded `<mp-store>` with cryptographic SHA-256 verification, and 10 official addons in `jezoock/mPlay3r-addons`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Phase 2 (completed)**: Plugin SDK (`mplay3r/plugin-sdk`) with declared permissions, lazy-loaded `<mp-store>` with cryptographic SHA-256 verification, and 19 official addons in `jezoock/mPlay3r-addons`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+> **Only install plugins you trust.** A permission describes what a plugin may ask of the API mPlay3r gives it. It does not isolate its code, which runs in the same page as the player and can do all the page can. See [Trust in plugins](docs/ARCHITECTURE.md#trust-in-plugins).
 
 ---
 
 ## Quick Start
 
 ### Requirements
+
 - Node.js `>= 22`
 - For Desktop builds: Rust toolchain (`rustup`) and Tauri v2 OS prerequisites
 

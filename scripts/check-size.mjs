@@ -8,7 +8,17 @@ import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:z
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-const USED_DS_COMPONENTS = ['ds-badge', 'ds-icon', 'ds-range', 'ds-select', 'ds-sortable', 'ds-toaster', 'ds-toggle', 'ds-tooltip', 'ds-trigger'];
+const USED_DS_COMPONENTS = [
+  'ds-badge',
+  'ds-icon',
+  'ds-range',
+  'ds-select',
+  'ds-sortable',
+  'ds-toaster',
+  'ds-toggle',
+  'ds-tooltip',
+  'ds-trigger',
+];
 const MPLAY3R_COMPONENTS = ['mplay3r-app', 'mp-header', 'mp-transport', 'mp-equalizer', 'mp-playlist'];
 
 function formatKb(bytes) {
@@ -84,6 +94,24 @@ function measureCustomElementsGraph(label, relDir, entryTags) {
   return sumFiles(label, fullDir, Array.from(visited).sort());
 }
 
+/**
+ * A component of `dist/components/` is only a file which re-exports it from a chunk. Measures that file and the chunks
+ * it imports itself, without what those share with the rest of the player. `marker` is a string of the component.
+ */
+function measureComponent(relPath, marker) {
+  const relay = path.join(root, relPath);
+  const dir = path.dirname(relay);
+  if (!fs.existsSync(relay)) {
+    throw new Error(`Missing build output: ${relPath}`);
+  }
+  const imports = Array.from(fs.readFileSync(relay, 'utf8').matchAll(/from\s*['"]\.\/([^'"]+)['"]/g), match => match[1]);
+  const files = [path.basename(relay), ...imports];
+  if (!files.some(name => fs.readFileSync(path.join(dir, name), 'utf8').includes(marker))) {
+    throw new Error(`${relPath} no longer leads to its component: "${marker}" not found`);
+  }
+  return sumFiles(relPath, dir, files);
+}
+
 function sumFiles(label, fullDir, files) {
   let raw = 0;
   let gzip = 0;
@@ -109,7 +137,7 @@ const checks = [
   { metric: measureFile('www/icons/icon.svg'), maxRawKb: 2, maxGzipKb: 1 },
   { metric: measureFile('www/build/mplay3r.esm.js'), maxGzipKb: 5 },
   { metric: measureFile('dist/components/mplay3r-app.js'), maxGzipKb: 10 },
-  { metric: measureFile('dist/components/mp-store.js'), maxGzipKb: 18 },
+  { metric: measureComponent('dist/components/mp-store.js', 'mp-store__card'), maxGzipKb: 18 },
   {
     metric: measureCustomElementsGraph('embed JS graph (mp-* + ds-* + runtime)', 'dist/components', [
       ...MPLAY3R_COMPONENTS,
@@ -126,10 +154,7 @@ console.log('mPlay3r bundle weight report:');
 for (const { metric, maxRawKb, maxGzipKb } of checks) {
   const rawKb = metric.raw / 1024;
   const gzipKb = metric.gzip / 1024;
-  const status =
-    (maxRawKb !== undefined && rawKb > maxRawKb) || (maxGzipKb !== undefined && gzipKb > maxGzipKb)
-      ? 'FAIL'
-      : 'OK';
+  const status = (maxRawKb !== undefined && rawKb > maxRawKb) || (maxGzipKb !== undefined && gzipKb > maxGzipKb) ? 'FAIL' : 'OK';
 
   console.log(
     `  [${status}] ${metric.label.padEnd(48)} raw=${formatKb(metric.raw).padStart(9)}  gzip=${formatKb(metric.gzip).padStart(9)}  br=${formatKb(metric.brotli).padStart(9)}`,

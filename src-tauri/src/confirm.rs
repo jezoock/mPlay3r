@@ -16,6 +16,8 @@ const FOLDERS_PER_WINDOW: usize = 8;
 /// After a refusal, no window opens for this long, then twice as long at each new refusal.
 const FIRST_PAUSE: Duration = Duration::from_secs(10);
 const LONGEST_PAUSE: Duration = Duration::from_secs(600);
+/// An agreement given sooner was a key or a click meant for what was under the window, where Enter agrees.
+const SHORTEST_READING: Duration = Duration::from_millis(700);
 
 pub struct Question {
     pub title: &'static str,
@@ -216,19 +218,34 @@ fn shown(path: &Path) -> String {
         .collect()
 }
 
+/// Asks again until the answer is a refusal, or an agreement which took the time to read.
+fn deliberate(shortest: Duration, mut ask: impl FnMut() -> Answer) -> Answer {
+    loop {
+        let opened = Instant::now();
+        let answer = ask();
+        if answer == Answer::Refuse || opened.elapsed() >= shortest {
+            return answer;
+        }
+    }
+}
+
 /// Shows a question over the window of the application, and waits for the answer. Must not run on the main thread, which
 /// draws the window. Closing it is a refusal.
 pub fn ask_in_window(window: &tauri::Window, question: Question) -> Answer {
+    deliberate(SHORTEST_READING, || show_window(window, &question))
+}
+
+fn show_window(window: &tauri::Window, question: &Question) -> Answer {
     let Question { title, text, accept, accept_all, refuse } = question;
     let buttons = match accept_all {
-        Some(all) => MessageDialogButtons::YesNoCancelCustom(accept.into(), all.into(), refuse.into()),
-        None => MessageDialogButtons::OkCancelCustom(accept.into(), refuse.into()),
+        Some(all) => MessageDialogButtons::YesNoCancelCustom((*accept).into(), (*all).into(), (*refuse).into()),
+        None => MessageDialogButtons::OkCancelCustom((*accept).into(), (*refuse).into()),
     };
     let (answered, answer) = mpsc::channel();
     window
         .dialog()
-        .message(text)
-        .title(title)
+        .message(text.as_str())
+        .title(*title)
         .kind(MessageDialogKind::Warning)
         .buttons(buttons)
         .parent(window)
@@ -236,8 +253,8 @@ pub fn ask_in_window(window: &tauri::Window, question: Question) -> Answer {
             let _ = answered.send(result);
         });
     match answer.recv() {
-        Ok(MessageDialogResult::Custom(button)) if button == accept => Answer::Accept,
-        Ok(MessageDialogResult::Custom(button)) if Some(button.as_str()) == accept_all => Answer::AcceptAll,
+        Ok(MessageDialogResult::Custom(button)) if button == *accept => Answer::Accept,
+        Ok(MessageDialogResult::Custom(button)) if Some(button.as_str()) == *accept_all => Answer::AcceptAll,
         // Also when the application closes before any answer.
         _ => Answer::Refuse,
     }
@@ -293,6 +310,24 @@ mod tests {
 
     fn share(confirmations: &Confirmations, folders: &[String], user: &User) -> Result<Vec<String>, String> {
         confirmations.allow_shared_folders(folders, &|question| user.answer(question))
+    }
+
+    #[test]
+    fn an_agreement_given_at_once_is_asked_again() {
+        let shortest = Duration::from_millis(60);
+        let count = |answer: Answer, waits: &[u64]| {
+            let mut asked = 0;
+            let result = deliberate(shortest, || {
+                std::thread::sleep(Duration::from_millis(waits[asked]));
+                asked += 1;
+                answer
+            });
+            assert_eq!(result, answer);
+            asked
+        };
+        assert_eq!(count(Answer::Accept, &[0, 0, 80]), 3);
+        assert_eq!(count(Answer::AcceptAll, &[0, 80]), 2);
+        assert_eq!(count(Answer::Refuse, &[0]), 1);
     }
 
     #[test]

@@ -4,14 +4,16 @@ mod lan_server;
 #[cfg(target_os = "linux")]
 mod local_media;
 mod portable;
+mod remote_paths;
 mod streaming;
 mod tags;
 
 use audio_grants::AudioGrants;
 use confirm::Confirmations;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use remote_paths::{is_remote, server_of};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -222,12 +224,12 @@ fn open_chosen_files(
 
 /// Opens files the page asks for by path: only those the user chose one day, under this name or their real one.
 fn open_granted_files(paths: Vec<String>, allowlist: &AllowedPaths, grants: &AudioGrants) -> Vec<DesktopAudioFile> {
-    let granted = paths.into_iter().map(PathBuf::from).filter(|path| {
-        grants.contains(&path.to_string_lossy())
-            || fs::canonicalize(path).is_ok_and(|real| grants.contains(&path_for_js(&real)))
+    let granted = paths.into_iter().filter(|path| {
+        grants.contains(path)
+            || (!is_remote(path) && fs::canonicalize(path).is_ok_and(|real| grants.contains(&path_for_js(&real))))
     });
     // The page keeps the real path it receives, and will ask for it next time.
-    open_chosen_files(granted, allowlist, grants)
+    open_chosen_files(granted.map(PathBuf::from), allowlist, grants)
 }
 
 fn file_path_to_pathbuf(fp: FilePath) -> Option<PathBuf> {
@@ -344,9 +346,26 @@ fn read_playlist_file(path: &Path) -> Result<PlaylistFilePayload, String> {
 }
 
 /// Reads a playlist the user has just chosen. The page then asks for the files it cites.
-fn open_playlist(path: &Path, grants: &AudioGrants) -> Result<PlaylistFilePayload, String> {
+///
+/// A playlist may come from anywhere: the user agrees before its files make this computer contact another one, unless they
+/// have already chosen a file there. Without an agreement, these files are not found.
+fn open_playlist(
+    path: &Path,
+    grants: &AudioGrants,
+    confirmations: &Confirmations,
+    ask: &dyn Fn(confirm::Question) -> confirm::Answer,
+) -> Result<PlaylistFilePayload, String> {
     let playlist = read_playlist_file(path)?;
-    let cited = audio_grants::playlist_paths(&playlist.name, &playlist.content, &playlist.dir);
+    let mut cited = audio_grants::playlist_paths(&playlist.name, &playlist.content, &playlist.dir);
+    let known = |server: &str| {
+        server_of(&playlist.dir).as_deref() == Some(server) || grants.any(|path| server_of(path).as_deref() == Some(server))
+    };
+    let servers: BTreeSet<String> = cited.iter().filter(|path| is_remote(path)).filter_map(|path| server_of(path)).collect();
+    let (mut allowed, unknown): (Vec<String>, Vec<String>) = servers.into_iter().partition(|server| known(server));
+    if !unknown.is_empty() && confirmations.allow_servers(&unknown, ask).is_ok() {
+        allowed.extend(unknown);
+    }
+    cited.retain(|path| !is_remote(path) || server_of(path).is_some_and(|server| allowed.contains(&server)));
     grants.add(cited.into_iter().flat_map(audio_grants::names_of));
     Ok(playlist)
 }
@@ -354,7 +373,9 @@ fn open_playlist(path: &Path, grants: &AudioGrants) -> Result<PlaylistFilePayloa
 #[tauri::command]
 async fn pick_playlist_file(
     app: tauri::AppHandle,
+    window: tauri::Window,
     grants: State<'_, AudioGrants>,
+    confirmations: State<'_, Confirmations>,
 ) -> Result<Option<PlaylistFilePayload>, String> {
     let Some(path) = app
         .dialog()
@@ -366,7 +387,8 @@ async fn pick_playlist_file(
         return Ok(None);
     };
 
-    open_playlist(&path, &grants).map(Some)
+    let ask = |question| confirm::ask_in_window(&window, question);
+    open_playlist(&path, &grants, &confirmations, &ask).map(Some)
 }
 
 #[tauri::command]
@@ -376,11 +398,13 @@ async fn save_playlist_file(
     default_name: String,
     grants: State<'_, AudioGrants>,
 ) -> Result<bool, String> {
+    // A name only: the page must not lead the window to a folder.
+    let name = default_name.rsplit(['/', '\\']).next().unwrap_or_default();
     let Some(dest) = app
         .dialog()
         .file()
         .add_filter("M3U8 Playlist", &["m3u8", "m3u"])
-        .set_file_name(&default_name)
+        .set_file_name(name)
         .blocking_save_file()
         .and_then(file_path_to_pathbuf)
     else {
@@ -437,16 +461,26 @@ fn get_lan_share_status(
     manager.status()
 }
 
+/// The real path of a file opened since the start. Only these can be changed.
+fn opened_file(raw_path: &Path, allowlist: &AllowedPaths) -> Result<PathBuf, String> {
+    let denied = || "Access denied: file is not in the authorized audio allowlist.".to_string();
+    // The page writes a path as it received it.
+    let is_opened = |name: &str| allowlist.0.lock().is_ok_and(|set| set.iter().any(|path| path_for_js(path) == name));
+    let name = raw_path.to_string_lossy();
+    if is_remote(&name) && !is_opened(&name) {
+        return Err(denied());
+    }
+    let canonical = fs::canonicalize(raw_path)
+        .map_err(|_| "Audio file not found or inaccessible.".to_string())?;
+    is_path_authorized(&canonical, allowlist).then_some(canonical).ok_or_else(denied)
+}
+
 fn write_audio_tags_authorized(
     raw_path: &Path,
     patch: &tags::AudioTagPatch,
     allowlist: &AllowedPaths,
 ) -> Result<tags::WriteAudioTagsResult, String> {
-    let canonical = fs::canonicalize(raw_path)
-        .map_err(|_| "Audio file not found or inaccessible.".to_string())?;
-    if !is_path_authorized(&canonical, allowlist) {
-        return Err("Access denied: file is not in the authorized audio allowlist.".to_string());
-    }
+    let canonical = opened_file(raw_path, allowlist)?;
     let mut result = tags::write_mp3_id3v2_tags(&canonical, patch)?;
     result.path = path_for_js(&canonical);
     Ok(result)
@@ -460,11 +494,7 @@ fn write_audio_tags_confirmed(
     confirmations: &Confirmations,
     ask: &dyn Fn(confirm::Question) -> confirm::Answer,
 ) -> Result<tags::WriteAudioTagsResult, String> {
-    let canonical = fs::canonicalize(raw_path)
-        .map_err(|_| "Audio file not found or inaccessible.".to_string())?;
-    if !is_path_authorized(&canonical, allowlist) {
-        return Err("Access denied: file is not in the authorized audio allowlist.".to_string());
-    }
+    let canonical = opened_file(raw_path, allowlist)?;
     if !tags::is_mp3_path(&canonical) {
         return Err("ID3v2 tag writing currently supports MP3 files only.".to_string());
     }
@@ -889,6 +919,83 @@ mod tests {
         let payload = read_playlist_file(&file);
         let _ = fs::remove_dir_all(&dir);
         payload.map(|p| p.content)
+    }
+
+    #[cfg(windows)]
+    mod network {
+        use super::*;
+        use std::process::Command;
+
+        /// Runs every command which receives a path from the page, on a file of this computer seen as another one. The user
+        /// refuses everything.
+        fn ask_for_everything() {
+            let dir = temp_dir("network");
+            let (allowlist, grants) = (AllowedPaths(Mutex::new(HashSet::new())), AudioGrants::open(&dir));
+            let confirmations = Confirmations::default();
+            let refuse = |_| confirm::Answer::Refuse;
+            let patch = tags::AudioTagPatch { title: Some("New".to_string()), artist: None, album: None };
+            for start in [r"\\", "//", r"\\?\UNC\", r"\\.\UNC\", r"\??\UNC\", r"\\?\GLOBALROOT\Device\Mup\"] {
+                let folder = format!(r"{start}localhost\C$\Windows");
+                let file = format!(r"{folder}\a.mp3");
+                assert!(open_granted_files(vec![file.clone()], &allowlist, &grants).is_empty(), "{file}");
+
+                // "Not found" would mean that the file has been looked for.
+                let denied = write_audio_tags_authorized(Path::new(&file), &patch, &allowlist).err().unwrap();
+                assert!(denied.contains("Access denied"), "{file}: {denied}");
+                let denied = write_audio_tags_confirmed(Path::new(&file), &patch, &allowlist, &confirmations, &refuse);
+                assert!(denied.err().unwrap().contains("Access denied"), "{file}");
+                let refused = Confirmations::default().allow_shared_folders(&[folder], &refuse).unwrap_err();
+                assert!(refused.contains("did not allow"), "{file}: {refused}");
+
+                let list = dir.join("list.m3u");
+                fs::write(&list, format!("{file}\n")).unwrap();
+                open_playlist(&list, &grants, &Confirmations::default(), &refuse).unwrap();
+                assert!(open_granted_files(vec![file.clone()], &allowlist, &grants).is_empty(), "{file}");
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        /// Whether this computer is connected to its own shared files.
+        fn is_connected() -> bool {
+            let connections = Command::new("netstat").arg("-an").output().unwrap();
+            let connections = String::from_utf8_lossy(&connections.stdout);
+            ["[::1]:445 ", "127.0.0.1:445 "].iter().any(|address| connections.contains(address))
+        }
+
+        #[test]
+        fn a_path_of_the_page_contacts_no_other_computer() {
+            assert!(!is_connected(), "Already connected, maybe by the last run: the test would prove nothing.");
+            ask_for_everything();
+            assert!(!is_connected());
+            // Only looking for the file is enough.
+            let _ = fs::canonicalize(r"\\localhost\C$\Windows\a.mp3");
+            assert!(is_connected(), "This computer shares no file: the test proves nothing.");
+        }
+
+        #[test]
+        fn a_file_opened_from_the_network_keeps_its_name() {
+            let real = PathBuf::from(r"\\?\UNC\nas.invalid\music\a.mp3");
+            let allowlist = AllowedPaths(Mutex::new(HashSet::from([real])));
+            // Looked for, unlike the others.
+            let missing = opened_file(Path::new(r"\\nas.invalid\music\a.mp3"), &allowlist).unwrap_err();
+            assert!(missing.contains("not found"), "{missing}");
+        }
+
+        #[test]
+        fn a_network_folder_is_shown_before_it_is_looked_for() {
+            let confirmations = Confirmations::default();
+            let asked = std::cell::Cell::new(0);
+            let accept = |question: confirm::Question| {
+                asked.set(asked.get() + 1);
+                assert!(question.text.contains(r"\\nas.invalid\music"), "{}", question.text);
+                confirm::Answer::Accept
+            };
+            for folder in [r"\\nas.invalid\music", r"\\nas.invalid\music\rock"] {
+                let missing = confirmations.allow_shared_folders(&[folder.to_string()], &accept).unwrap_err();
+                assert!(missing.contains("does not exist"), "{missing}");
+            }
+            assert_eq!(asked.get(), 1);
+        }
     }
 
     #[test]

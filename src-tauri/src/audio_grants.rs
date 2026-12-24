@@ -93,6 +93,12 @@ impl AudioGrants {
             .unwrap_or(false)
     }
 
+    pub fn any(&self, matches: impl Fn(&str) -> bool) -> bool {
+        self.grants
+            .lock()
+            .is_ok_and(|grants| grants.paths.iter().any(|path| matches(path)))
+    }
+
     /// Adds what the user chose, then writes the list once. A failure is not reported: the files work until the application
     /// closes, the next addition tries again, and the next start finds the files of the playlist in the saved state.
     pub fn add(&self, paths: impl IntoIterator<Item = String>) {
@@ -318,6 +324,9 @@ pub fn names_of(path: String) -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::confirm::Answer;
+    use crate::confirm::Confirmations;
     use crate::portable::{read_state_file, write_state_file};
     use crate::{open_granted_files, open_playlist, AllowedPaths};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -516,9 +525,44 @@ mod tests {
         let list = dir.0.join("music").join("list.pls");
         fs::write(&list, "[playlist]\nFile1=../music/a b.mp3\n").unwrap();
         let grants = AudioGrants::open(&dir.data());
-        let playlist = open_playlist(&list, &grants).unwrap();
+        let playlist = open_playlist(&list, &grants, &Confirmations::default(), &|_| unreachable!()).unwrap();
         let given = PathBuf::from(native_path("../music/a b.mp3", &playlist.dir));
         assert_eq!(asked(&grants, &[&given, &cited, &other]), [js(&cited), js(&cited)]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_playlist_contacts_another_computer_only_with_the_agreement_of_the_user() {
+        let dir = TempDir::new("servers");
+        let local = dir.audio("a.mp3");
+        let list = dir.0.join("music").join("list.m3u");
+        fs::write(&list, "\\\\nas.invalid\\m\\1.mp3\n//NAS.invalid/m/2.mp3\n\\\\.\\UNC\\hidden.invalid\\m\\3.mp3\na.mp3\n").unwrap();
+        let grants = AudioGrants::open(&dir.data());
+        let questions = std::cell::RefCell::new(Vec::new());
+        let open = |answer: Answer| {
+            questions.borrow_mut().clear();
+            let ask = |question: crate::confirm::Question| {
+                questions.borrow_mut().push(question.text);
+                answer
+            };
+            open_playlist(&list, &grants, &Confirmations::default(), &ask).unwrap();
+        };
+        let remote = r"\\nas.invalid\m\1.mp3";
+
+        open(Answer::Refuse);
+        assert_eq!(questions.borrow().len(), 1);
+        assert!(questions.borrow()[0].contains("\n\nnas.invalid\n\n"), "{:?}", questions.borrow());
+        assert!(!grants.contains(remote));
+        assert_eq!(asked(&grants, &[&local]), [js(&local)]);
+
+        open(Answer::Accept);
+        assert_eq!(questions.borrow().len(), 1);
+        assert!(grants.contains(remote) && !grants.any(|path| path.contains("hidden")));
+
+        // The user has chosen a file there.
+        open(Answer::Refuse);
+        assert_eq!(questions.borrow().len(), 0);
+        assert!(grants.contains(remote));
     }
 
     #[test]

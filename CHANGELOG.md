@@ -31,7 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **LAN share server**: a PIN needs at least 6 characters instead of 4, PIN attempts are throttled (`429` + `Retry-After`), connections and Listening Party streams are capped (`503`), slow requests are cut off, and audio is sent in 64 KB blocks. An optional `allowedOrigins` list restricts CORS.
 - **Trust in plugins**: the Store shows the source, the verification and the permissions of a plugin, and runs none of its code before you agree. It asks again when an update wants more permissions or comes from another registry. Permissions do not isolate a plugin, and the documentation now says so. Plugins without `track-metadata` no longer receive the paths of local files.
-- **Desktop commands**: only the files you chose can be opened by path. Sharing folders or writing tags asks first in a native window, which the page cannot answer. The saved playlist is kept when updating.
+- **Desktop commands**: only the files you chose can be opened by path. Sharing folders or writing tags asks first in a native window, which the page cannot answer. On Windows, a path in a page or a playlist no longer makes the application connect to another computer, and possibly send it your sign-in details, unless you agree or have already chosen a file there. The saved playlist is kept when updating.
 - **Plugin archives**: limited to 200 entries, 10 MB per file and 20 MB unpacked, whatever sizes they declare.
 
 ### Changed

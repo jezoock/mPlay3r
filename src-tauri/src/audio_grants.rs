@@ -174,7 +174,7 @@ fn mark_state(json: String) -> String {
 }
 
 /// The files a playlist cites, as the page computes them (`playlist-io.ts`, `toNativePath` and `locatePlaylistTracks` of
-/// `mplay3r-app.tsx`): both are tested with `tests/fixtures/playlist-paths.json`.
+/// `desktop-tracks.ts`): both are tested with `tests/fixtures/playlist-paths.json`.
 pub fn playlist_paths(name: &str, content: &str, dir: &str) -> Vec<String> {
     let lines = content.split(['\r', '\n']).map(js_trim).filter(|line| !line.is_empty());
     let entries: Vec<&str> = if is_pls(name, content) {

@@ -169,6 +169,16 @@ test('a released player does not overwrite what is saved', async t => {
   assert.equal((await savedState(page)).savedTracks.length, 1);
 });
 
+test('tracks added to a player out of the page are not saved once it is back', async t => {
+  const { page } = await open(t);
+  await removePlayer(page);
+  await callRemoved(page, 'addTracks', [[track('a')]]);
+  await reattachPlayer(page);
+  await callPlayer(page, 'setVolume', [0.3]);
+  await waitFor(async () => (await savedState(page))?.volume === 0.3, { message: 'the volume was not saved' });
+  assert.deepEqual((await savedState(page)).savedTracks, []);
+});
+
 test('the pending state is saved when the page is hidden or closed', async t => {
   const { page } = await open(t);
 

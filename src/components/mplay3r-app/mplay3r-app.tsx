@@ -159,7 +159,8 @@ export class MPlay3rApp {
   // A released player has an empty playlist, which must not replace the saved one.
   private persistence = createPersistence(
     () => this.persist && !this.released,
-    () => this.createSnapshot(),
+    // The playlist itself: after a removal, `trackList` may still hold tracks added while the player was out of the page.
+    () => ({ ...this.createSnapshot(), tracks: this.playlist.getTracks() }),
   );
   private stopFollowingSize?: () => void;
   private dragDepth = 0;

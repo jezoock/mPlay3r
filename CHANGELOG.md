@@ -32,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - **Playback cost**: a time update no longer renders the whole player and its open playlist again. With 2,000 tracks, main-thread use drops from about 35% to 2.5%. A host page that changes a `Track` object must call `updateTrackMetadata()` for the row to follow.
+- **Internal**: the root component is split into smaller modules (keyboard, media keys, persistence, plugin mounts, desktop and local files, window size), with the same behaviour and public API.
 - **Tooling**: committed lockfiles and `npm ci`, TypeScript strict mode, pinned Rust toolchain, formatting and clippy checks in CI, and browser tests (`npm run test:browser`).
 
 ## [0.1.0] - 2026-11-27

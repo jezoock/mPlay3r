@@ -2,7 +2,7 @@
 
 Commit audité : `41b7354`. Aucun fichier de code n'a été modifié pendant l'audit.
 
-**Avancement** : vagues 0 à 6 terminées (tâches 01 à 15, et 17). Prochaine étape : vague 7 (tâche 16), la dernière.
+**Avancement** : terminé. Les 17 tâches sont faites, en 8 vagues. Voir [Reste après l'audit](#reste-après-laudit).
 
 - **Partie 1** : ce qui ne va pas, avec les preuves.
 - **Partie 2** : les 17 tâches à confier à des sous-agents, avec modèle, effort et ordre de lancement.
@@ -176,3 +176,22 @@ Que doit garantir le système de plugins ?
 - **B. Isolation réelle.** Exécuter les plugins dans une iframe isolée ou un worker. Protection forte, mais le SDK change et les 19 addons officiels doivent être réécrits, puisqu'ils reçoivent aujourd'hui des éléments DOM et des nœuds audio.
 
 La fiche 14 est écrite pour l'option A.
+
+## Reste après l'audit
+
+### À décider
+
+- **Pistes introuvables au démarrage.** Elles sont retirées de la playlist, avec un message. Les garder éviterait de les perdre quand un disque n'est pas branché.
+- **PIN du partage LAN.** Quatre caractères sont encore acceptés. En demander six pour les nouvelles configurations ne gênerait pas l'addon officiel, qui en crée déjà six.
+
+### Défauts connus
+
+- **Chemins réseau sous Windows** : voir la [fiche 14](taches/14-frontiere-de-confiance.md#reste-après-la-tâche). C'est le plus important.
+- **Pistes ajoutées à un lecteur retiré de la page.** Une fois le lecteur remis, elles sont affichées mais ne se lisent pas, si la playlist enregistrée est vide. Rien de faux n'est enregistré.
+- **Thèmes de même identifiant.** Passer directement du thème d'un plugin à celui d'un autre plugin qui porte le même identifiant ne monte pas le second (`syncPluginViews`).
+- **`getAppInfo()` en échec.** L'erreur n'est pas attrapée dans `startPlayer`, et la suite du démarrage n'aurait pas lieu. Lu, non reproduit.
+- **Playlists `file://`** et message de refus de l'addon `library-share` : voir la fiche 14.
+
+### Non essayé
+
+Firefox, Safari, Windows, macOS, et un lecteur d'écran.

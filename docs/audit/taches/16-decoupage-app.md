@@ -59,3 +59,11 @@ Chacun vient d'un défaut corrigé pendant les vagues précédentes.
 - Le fichier principal passe sous 1 450 lignes environ. Les propriétés, les méthodes publiques et le rendu, qui restent dans la classe, en prennent déjà plus de 1 050. Ne pas créer de découpage artificiel pour atteindre ce chiffre.
 - **Le graphe d'intégration reste sous 75 Ko gzip, sans relever la limite.** Il reste 70 octets. `mplay3r-app.js` reste sous 10 Ko (9,84 aujourd'hui). Mesurer après chaque module, sur un build propre.
 - Les mesures de la tâche 12 sont toujours tenues (`tests/browser/performance.test.mjs`).
+
+## Résultat
+
+Le fichier principal compte 1 463 lignes, et sept modules le complètent : les six proposés, et `local-files.ts` pour la lecture d'un fichier choisi. Le graphe d'intégration fait 76 739 octets, pour une limite de 76 800.
+
+- **La séquence « changer de piste, lire, MediaSession » n'est pas réunie** : une fonction commune décalait la fin de `playTrack` pour quatre lignes gagnées.
+- **Un écart trouvé et corrigé à la fusion** : la playlist enregistrée était celle affichée, et non celle du lecteur. Elles diffèrent pour un lecteur remis dans la page après un ajout fait en dehors.
+- **Comparaison** : 80 suites d'actions au hasard, jouées sur l'ancien et le nouveau build, donnent les mêmes événements, écritures, appels audio et rendus, dans le même ordre.

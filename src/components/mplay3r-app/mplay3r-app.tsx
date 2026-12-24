@@ -43,6 +43,7 @@ import type {
   TrackMetadataPatch,
 } from '../../plugins/types';
 import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
+import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
 
@@ -153,9 +154,7 @@ export class MPlay3rApp {
   private playlistInputEl?: HTMLInputElement;
   private toasterEl?: ToasterRef;
   private persistTimer?: ReturnType<typeof setTimeout>;
-  private windowResizeObserver?: ResizeObserver;
-  private resizeRafId?: number;
-  private lastWindowSize = '';
+  private stopFollowingSize?: () => void;
   private dragDepth = 0;
   // Not states: a render of the root goes through every row of the playlist, too much for each `timeupdate`.
   // `showTime` hands them to the transport.
@@ -1075,12 +1074,8 @@ export class MPlay3rApp {
     this.restoring = false;
     this.pendingNotice = undefined;
     this.releaseMediaSession();
-    if (this.resizeRafId !== undefined) {
-      cancelAnimationFrame(this.resizeRafId);
-    }
-    this.windowResizeObserver?.disconnect();
-    this.windowResizeObserver = undefined;
-    this.lastWindowSize = '';
+    this.stopFollowingSize?.();
+    this.stopFollowingSize = undefined;
     this.teardownAllSlots();
     this.unsubscribePluginHost?.();
     void this.pluginHost?.destroy();
@@ -1104,34 +1099,9 @@ export class MPlay3rApp {
 
   private observeWindowSize(): void {
     const bridge = this.getPlatform();
-    if (
-      !this.rendered ||
-      this.released ||
-      this.windowResizeObserver ||
-      !this.desktopInfo.isDesktop ||
-      !bridge?.resizeWindowToContent ||
-      typeof ResizeObserver === 'undefined'
-    ) {
-      return;
+    if (this.rendered && !this.released && !this.stopFollowingSize && this.desktopInfo.isDesktop && bridge?.resizeWindowToContent) {
+      this.stopFollowingSize = followContentSize(this.host, bridge);
     }
-    const syncSize = () => {
-      if (this.resizeRafId !== undefined) {
-        cancelAnimationFrame(this.resizeRafId);
-      }
-      this.resizeRafId = requestAnimationFrame(() => {
-        const rect = this.host.getBoundingClientRect();
-        const width = Math.ceil(rect.width);
-        const height = Math.ceil(rect.height);
-        const key = `${width}x${height}`;
-        if (width > 0 && height > 0 && key !== this.lastWindowSize) {
-          this.lastWindowSize = key;
-          void bridge.resizeWindowToContent?.(width, height);
-        }
-      });
-    };
-    this.windowResizeObserver = new ResizeObserver(syncSize);
-    this.windowResizeObserver.observe(this.host);
-    syncSize();
   }
 
   /** Runs a native dialog. A failure is shown to the user; it, or a removal meanwhile, gives `undefined`. */

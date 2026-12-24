@@ -21,8 +21,11 @@ export type PluginPermission =
   | 'theme'
   | 'storage';
 
-/** Named UI mount points inside `<mplay3r-app>`. */
-export type PluginSlotName = 'panel' | 'visualizer' | 'track-info' | 'theme-root';
+/**
+ * Named UI mount points inside `<mplay3r-app>`. `settings` is the card of the plugin in the Settings window: it is mounted
+ * each time this card is displayed. Versions up to 0.2.0 accept it and never mount it.
+ */
+export type PluginSlotName = 'panel' | 'visualizer' | 'track-info' | 'settings' | 'theme-root';
 
 /** Where a plugin is meant to run. Information only: mPlay3r does not enforce it, the plugin has to check what it needs. */
 export type PluginRuntimeTarget = 'all' | 'desktop' | 'web';

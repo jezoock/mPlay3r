@@ -1,6 +1,13 @@
 import { safeFetcher } from '../core/internal';
 import { withoutLocalPaths } from './local-paths';
-import { createDefaultPluginStorage, createScopedPluginStorage, loadPluginRegistry, updatePluginRegistry } from './storage';
+import {
+  createDefaultPluginStorage,
+  createScopedPluginStorage,
+  loadPluginRegistry,
+  loadThemeChoice,
+  saveThemeChoice,
+  updatePluginRegistry,
+} from './storage';
 import type { PersistedPluginEntry, PluginStorageBackend } from './storage';
 import { PluginPermissionError, PluginValidationError } from './types';
 import type {
@@ -52,6 +59,12 @@ interface PluginLane {
   stops: number;
   abandon?: () => void;
 }
+
+/**
+ * Why a plugin starts: `asked` by the user, who installs or enables it, and then sees its theme; `restored` from the last
+ * session; `provided` by the page, or updated. The last two never replace the interface chosen by the user.
+ */
+type StartReason = 'asked' | 'restored' | 'provided';
 
 /** Tells whether nothing has asked to stop the plugin since the operation was requested. */
 type StillWanted = () => boolean;
@@ -140,6 +153,11 @@ export class PluginHost {
   private restoring?: Promise<void>;
   private destroyed = false;
   private activeThemeKey: string | null = null;
+  /** The choice of the user, kept between sessions; `undefined` before any choice. Its theme may be missing. */
+  private themeChoice: string | null | undefined;
+  private readonly themeChoiceLoaded: Promise<void>;
+  /** Plugins starting while the interface is already chosen: what they ask about themes is ignored. */
+  private readonly quietStarts = new Set<string>();
 
   constructor(
     adapter: PluginHostAdapter,
@@ -149,6 +167,12 @@ export class PluginHost {
     this.adapter = adapter;
     this.storageBackend = storageBackend;
     this.bundles = options.bundles ?? false;
+    this.themeChoiceLoaded = loadThemeChoice(storageBackend).then(choice => {
+      // The user may have chosen meanwhile.
+      if (this.themeChoice === undefined) {
+        this.themeChoice = choice;
+      }
+    });
   }
 
   /** Subscribes to host registry, slot, theme, or provider changes (used by `<mplay3r-app>` to re-render). */
@@ -179,6 +203,7 @@ export class PluginHost {
       }
       const saved = (await loadPluginRegistry(this.storageBackend))[id];
       const wanted = options.enable ?? previous?.wanted ?? saved?.enabled ?? true;
+      await this.themeChoiceLoaded;
       const canGoBack = options.replace && previous?.wanted && previous.record.status !== 'error';
       if (previous) {
         await this.stop(previous);
@@ -199,12 +224,12 @@ export class PluginHost {
       this.entries.set(id, entry);
       this.notifyChange();
       if (wanted) {
-        await this.activate(entry, stillWanted);
+        await this.activate(entry, stillWanted, source && !previous ? 'asked' : 'provided');
       }
       const { lastError } = entry.record;
       if (entry.record.status === 'error' && previous && canGoBack) {
         this.entries.set(id, previous);
-        await this.activate(previous, stillWanted);
+        await this.activate(previous, stillWanted, 'provided');
         this.notifyChange();
         throw new Error(
           `"${manifest.name}" v${manifest.version} did not start (${lastError}): v${previous.record.manifest.version} was kept.`,
@@ -329,10 +354,28 @@ export class PluginHost {
     return this.activeThemeKey ? (this.themes.get(this.activeThemeKey) ?? null) : null;
   }
 
+  /** Changes the interface, and keeps it for the next start. A plugin which is starting does not undo the choice of the user. */
   setActiveTheme(themeKey: string | null): void {
-    if (themeKey !== null && !this.themes.has(themeKey)) {
-      return;
+    const starting = Array.from(this.themes.values()).some(
+      theme => this.quietStarts.has(theme.pluginId) && (themeKey === null || themeKey === theme.key),
+    );
+    if (!starting) {
+      this.chooseTheme(themeKey);
+    } else if (this.themeChoice === undefined) {
+      this.showTheme(themeKey);
     }
+  }
+
+  /** The same for the user, whatever the plugins are doing. */
+  chooseTheme(themeKey: string | null): void {
+    if (themeKey === null || this.themes.has(themeKey)) {
+      this.themeChoice = themeKey;
+      void saveThemeChoice(this.storageBackend, themeKey);
+      this.showTheme(themeKey);
+    }
+  }
+
+  private showTheme(themeKey: string | null): void {
     this.activeThemeKey = themeKey;
     this.notifyChange();
   }
@@ -413,7 +456,7 @@ export class PluginHost {
   }
 
   /** Activates a plugin, after loading its saved code if needed. Never fails: the outcome is in the record. */
-  private async activate(entry: ManagedPluginEntry, stillWanted: StillWanted, atStartup = false): Promise<void> {
+  private async activate(entry: ManagedPluginEntry, stillWanted: StillWanted, reason: StartReason = 'asked'): Promise<void> {
     if (!stillWanted()) {
       return;
     }
@@ -447,7 +490,7 @@ export class PluginHost {
       if (activation.closed) {
         return false;
       }
-      await plugin.activate(this.createContext(record.manifest, activation, atStartup));
+      await plugin.activate(this.createContext(record.manifest, activation, reason));
       if (activation.closed) {
         await plugin.deactivate?.();
         return false;
@@ -455,6 +498,9 @@ export class PluginHost {
       return true;
     };
 
+    if (reason !== 'asked') {
+      this.quietStarts.add(id);
+    }
     const work = start();
     try {
       if (await Promise.race([work, abandoned])) {
@@ -480,6 +526,7 @@ export class PluginHost {
       record.enabled = false;
       record.lastError = errorText(error);
     } finally {
+      this.quietStarts.delete(id);
       lane.abandon = undefined;
     }
   }
@@ -498,6 +545,7 @@ export class PluginHost {
   }
 
   private async restoreSaved(): Promise<void> {
+    await this.themeChoiceLoaded;
     const registry = Object.entries(await loadPluginRegistry(this.storageBackend)).filter(([, saved]) => saved.origin !== 'host');
     if (registry.length === 0) {
       return;
@@ -548,7 +596,7 @@ export class PluginHost {
     this.entries.set(id, entry);
     this.notifyChange();
     if (enabled) {
-      await this.activate(entry, stillWanted, true);
+      await this.activate(entry, stillWanted, 'restored');
       this.notifyChange();
     }
     const { lastError } = entry.record;
@@ -605,7 +653,7 @@ export class PluginHost {
     });
   }
 
-  private createContext(declared: PluginManifest, activation: PluginActivation, atStartup: boolean): PluginContext {
+  private createContext(declared: PluginManifest, activation: PluginActivation, reason: StartReason): PluginContext {
     const manifest: Readonly<PluginManifest> = Object.freeze({
       ...declared,
       permissions: [...declared.permissions],
@@ -749,13 +797,20 @@ export class PluginHost {
         }
         const key = `${pluginId}:${theme.id}`;
         this.themes.set(key, { ...theme, pluginId, key });
-        // Saved plugins start in any order: the theme of the last one installed is used.
+        // Without a choice of the user, the theme of the last plugin installed is used; saved ones start in any order.
         const order = Array.from(this.entries.keys());
         const active = this.getActiveTheme();
-        if (!atStartup || !active || order.indexOf(active.pluginId) <= order.indexOf(pluginId)) {
-          this.activeThemeKey = key;
+        if (reason === 'asked') {
+          this.chooseTheme(key);
+        } else if (
+          this.themeChoice === undefined
+            ? reason === 'provided' || !active || order.indexOf(active.pluginId) <= order.indexOf(pluginId)
+            : this.themeChoice === key
+        ) {
+          this.showTheme(key);
+        } else {
+          this.notifyChange();
         }
-        this.notifyChange();
         return track(() => {
           if (this.themes.delete(key)) {
             if (this.activeThemeKey === key) {

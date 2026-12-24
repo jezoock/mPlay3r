@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Line of controls**: `<mp-mini target="#my-player">` shows previous, play, next and the name of the track on one line, anywhere in a page, for a player elsewhere in this page, hidden or not. `labels` gives its texts in the language of the page.
 - **Colors of the page**: with `palette="inherit"`, the player takes the colors, fonts and radii of the dot-stash tokens of its page, its light and dark modes included, and lies on it without a card.
 - **npm package for applications that compile their own build**: importing `mplay3r/components/mplay3r-app.js` adds the components to a Stencil build, and `pkg:mplay3r/scss/themes/minimal/host` has the skin of the player without the tokens and skins of dot-stash. Releases now include the package (`mplay3r-<version>.tgz`).
+- **Player inside another Tauri application**: the crate `tauri-plugin-mplay3r` and `createTauriPluginBridge()`, given to the `platform` property, bring native dialogs, files found again and a state on the disk to a host, which keeps its window. See `docs/EMBED-DESKTOP.md`.
 
 ### Changed
 

@@ -121,6 +121,8 @@ For completely custom UIs (and Phase 2 full-layout themes), add `headless`:
 
 `palette`, `showEqualizer`, `showPlaylist` and `compact` win over the saved state when the page sets them, as attributes or as properties, before the player loads.
 
+For the desktop features in another Tauri application, see [docs/EMBED-DESKTOP.md](docs/EMBED-DESKTOP.md).
+
 ### In a Stencil Application
 
 Install the package of a release: `npm install https://github.com/jezoock/mPlay3r/releases/download/v<version>/mplay3r-<version>.tgz`. If the application uses dot-stash, keep a single one with `"overrides": { "dot-stash": "$dot-stash" }`. One import, in any module, makes the build compile the player with the components of the application:

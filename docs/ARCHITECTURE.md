@@ -41,6 +41,7 @@
 
 ### Desktop Streaming (`src-tauri/`)
 
+- The Rust code is in `src-tauri/plugin/`, a Tauri plugin that other applications can use ([EMBED-DESKTOP.md](EMBED-DESKTOP.md)). `src-tauri/src/lib.rs` only has the window commands and the start of mPlay3r.
 - Custom URI scheme protocol `mplay3r://` (`http://mplay3r.localhost/` on Windows WebView2) with HTTP `206 Partial Content` byte-range chunking (512 KB chunks) so large lossless FLAC files stream smoothly with flat RAM usage.
 - On Linux, WebKitGTK hands audio to GStreamer, which does not know `mplay3r://`. Local files go through an HTTP server bound to `127.0.0.1` (`local_media.rs`): random port, random token renewed at each launch, exact `Host`, same `AllowedPaths` allowlist.
 - Only the files in `AllowedPaths` are served: those opened since the start through an OS dialog, or by path if the user chose them one day.

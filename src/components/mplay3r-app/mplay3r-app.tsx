@@ -57,13 +57,8 @@ import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
 
-/** Settings that take precedence over the saved state when the page gives them: property, attribute, default value. */
-const PAGE_SETTINGS = [
-  ['palette', 'palette', DEFAULT_PALETTE],
-  ['showEqualizer', 'show-equalizer', false],
-  ['showPlaylist', 'show-playlist', true],
-  ['compact', 'compact', false],
-] as const;
+/** Default values of the settings that take precedence over the saved state when the page gives them (attribute or property). */
+const PAGE_SETTINGS = { palette: DEFAULT_PALETTE, showEqualizer: false, showPlaylist: true, compact: false };
 
 const MINI_LABELS: MiniLabels = {
   player: 'mPlay3r audio player',
@@ -108,26 +103,25 @@ interface ToasterRef extends HTMLElement {
 export class MPlay3rApp {
   @Element() host!: HTMLElement;
 
-  /** Before the properties: those the page has given are already readable, their default values are not set yet. */
-  private pageSettings: string[] = PAGE_SETTINGS.map(([name]) => name).filter(name => this[name] !== undefined);
+  // `undefined!`: what the page has not given, until `componentWillLoad` sets the default values.
 
   /**
    * Active minimalist color palette (`obsidian`, `slate`, `amber`, `emerald`, `sand`), or `inherit` to take the colors, fonts
    * and radii of the dot-stash tokens of the page.
    */
-  @Prop({ mutable: true, reflect: true }) palette: PaletteId = DEFAULT_PALETTE;
+  @Prop({ mutable: true, reflect: true }) palette: PaletteId = undefined!;
   /** Initial tracks: an array of TrackInput, a JSON string, or a URL to an `.m3u`/`.m3u8`/`.pls` file. */
   @Prop() tracks?: TrackInput[] | string;
   /** Enables compact Winamp-style windowshade layout. */
-  @Prop({ mutable: true, reflect: true }) compact = false;
+  @Prop({ mutable: true, reflect: true }) compact: boolean = undefined!;
   /** Reduces the player to one line: the controls and the name of the track. It belongs to the page, and is never saved. */
   @Prop({ mutable: true, reflect: true }) mini = false;
   /** Texts of the line (`mini`), in the language of the page. Those left out are in English. */
   @Prop() labels?: Partial<MiniLabels>;
   /** Whether the 10-band equalizer drawer is open. */
-  @Prop({ mutable: true, reflect: true }) showEqualizer = false;
+  @Prop({ mutable: true, reflect: true }) showEqualizer: boolean = undefined!;
   /** Whether the playlist drawer is open. */
-  @Prop({ mutable: true, reflect: true }) showPlaylist = true;
+  @Prop({ mutable: true, reflect: true }) showPlaylist: boolean = undefined!;
   /** Whether the Settings window is open. */
   @Prop({ mutable: true, reflect: true }) showSettings = false;
   /** Whether the Settings window is open on the Plugin Store. */
@@ -219,6 +213,8 @@ export class MPlay3rApp {
   private visibleTracks: Track[] = [];
   private visibleSource?: Track[];
   private visibleQuery = '';
+  /** Names of those the page has given. */
+  private pageSettings: string[] = [];
   /** Written in the saved state in the place of `inherit`: the last palette of the player itself. */
   private savedPalette = DEFAULT_PALETTE;
   /** Only a player that its page has reduced to one line has a button to go back to it. */
@@ -235,6 +231,10 @@ export class MPlay3rApp {
       this.savedPalette = previous;
     } else if (!isValidPalette(next)) {
       this.palette = DEFAULT_PALETTE;
+      return;
+    }
+    if (!this.playlist) {
+      // The default value.
       return;
     }
     this.mpPaletteChange.emit({ palette: next });
@@ -288,10 +288,11 @@ export class MPlay3rApp {
       this.host.id = `mplay3r-${instanceCounter}`;
     }
     this.playerId = this.host.id;
-    // Read before the first render, which reflects these props as attributes.
-    for (const [name, attribute, initial] of PAGE_SETTINGS) {
-      // The value too: in the custom elements build, the page gives the properties after the default values are set.
-      if (this.host.hasAttribute(attribute) || this[name] !== initial) {
+    const settings: Record<string, unknown> = this as object as typeof PAGE_SETTINGS;
+    for (const [name, value] of Object.entries(PAGE_SETTINGS)) {
+      if (settings[name] === undefined) {
+        settings[name] = value;
+      } else {
         this.pageSettings.push(name);
       }
     }

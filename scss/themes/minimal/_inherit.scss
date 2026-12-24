@@ -14,6 +14,7 @@
   --mp-accent-soft: #{ds-color(gray, lighter)};
 
   .mp-app__shell {
+    overflow: visible;
     border: 0;
     border-radius: 0;
     background: none;
@@ -43,8 +44,128 @@
     color: var(--mp-text-muted);
   }
 
+  .mp-header,
+  .mp-transport,
+  .mp-equalizer,
+  .mp-playlist {
+    padding-inline: 0;
+  }
+
   .mp-header {
     border-bottom: 0;
+
+    // One row for the buttons.
+    @container (width < 26rem) {
+      &__brand {
+        display: none;
+      }
+
+      &__toggles {
+        flex: 1;
+      }
+
+      .mp-mini__toggle {
+        margin-inline-start: auto;
+      }
+    }
+  }
+
+  // The title keeps the width of a narrow panel, with the time under it.
+  .mp-transport__display {
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+  }
+
+  .mp-transport__meta {
+    flex-basis: 12rem;
+  }
+
+  .mp-transport__counter {
+    white-space: nowrap;
+  }
+
+  .mp-transport__mixers {
+    flex-wrap: wrap;
+  }
+
+  .ds-control.--mp-clock {
+    margin-inline-start: -0.5rem;
+    background: none;
+
+    &:hover {
+      background-color: var(--mp-surface-alt);
+    }
+  }
+
+  :is(
+    .ds-control.--mp-clock,
+    .mp-transport__counter,
+    .mp-equalizer__scale,
+    .mp-equalizer__value,
+    .mp-equalizer__band-label,
+    .mp-playlist__total,
+    .mp-track__index,
+    .mp-track__duration
+  ) {
+    font-family: inherit;
+  }
+
+  // The position is what plays; the other cursors are quiet.
+  .ds-range {
+    --ds-range-thumb-color: var(--ds-range-fill-color);
+    --ds-range-thumb-border-color: var(--ds-range-fill-color);
+
+    &.--compact,
+    &.--vertical {
+      --ds-range-fill-color: var(--mp-text-muted);
+    }
+  }
+
+  .mp-equalizer__curve-line {
+    stroke: var(--mp-text-muted);
+  }
+
+  .mp-playlist {
+    container-type: inline-size;
+  }
+
+  .mp-track {
+    // The muted text on the background of the row.
+    &:hover,
+    &.--active {
+      --mp-text-muted: #{ds-color(gray, darker)};
+    }
+
+    @container (width < 16rem) {
+      .mp-track__index,
+      .mp-track__duration {
+        display: none;
+      }
+    }
+  }
+
+  .ds-sortable__move {
+    border-color: transparent;
+    background: none;
+  }
+
+  .ds-button.--stl-1:not(.--mp-play) {
+    --ds-trigger-color: var(--mp-text);
+    --ds-trigger-background: var(--mp-surface-alt);
+    --ds-trigger-border-color: var(--mp-border);
+
+    &:hover {
+      --ds-trigger-color: var(--mp-text);
+      --ds-trigger-background: var(--mp-surface-alt);
+      --ds-trigger-border-color: var(--mp-text-muted);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ds-control.--active,
+    .mp-track.--active {
+      outline: 1px solid Highlight;
+    }
   }
 
   .ds-control.--mp-pill {

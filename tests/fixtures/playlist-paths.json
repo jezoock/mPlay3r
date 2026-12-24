@@ -86,8 +86,8 @@
       "name": "Windows paths read elsewhere",
       "file": "mix.m3u",
       "dir": "/m",
-      "content": "C:\\Music\\a.mp3\n\\\\nas\\b.mp3\n\\c.mp3\n",
-      "asked": ["C:\\Music\\a.mp3", "\\\\nas\\b.mp3", "/c.mp3"]
+      "content": "C:\\Music\\a.mp3\n\\\\nas\\m\\b.mp3\n\\c.mp3\n",
+      "asked": ["C:\\Music\\a.mp3", "\\\\nas\\m\\b.mp3", "/c.mp3"]
     },
     {
       "name": "Unknown folder",

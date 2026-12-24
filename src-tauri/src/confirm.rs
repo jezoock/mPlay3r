@@ -2,6 +2,7 @@
 //! answer: the texts only show what is established here, and agreements last until the application closes.
 
 use crate::path_for_js;
+use crate::remote_paths::is_remote;
 use crate::tags::AudioTagPatch;
 use std::collections::HashSet;
 use std::fs;
@@ -38,6 +39,7 @@ pub enum Answer {
 
 #[derive(Default)]
 struct Agreements {
+    /// Under the names shown to the user.
     folders: HashSet<PathBuf>,
     tagged_files: HashSet<PathBuf>,
     all_tagged_files: bool,
@@ -91,22 +93,15 @@ impl Confirmations {
         raw_folders: &[String],
         ask: &dyn Fn(Question) -> Answer,
     ) -> Result<Vec<String>, String> {
-        let folders = real_folders(raw_folders)?;
+        let names = folder_names(raw_folders)?;
         let mut agreements = self.agreements.lock().map_err(|_| "Confirmation unavailable.".to_string())?;
-        // Sharing a folder shares its subfolders too.
-        let unknown: Vec<PathBuf> = folders
-            .iter()
-            .filter(|folder| !agreements.folders.iter().any(|known| folder.starts_with(known)))
-            .cloned()
-            .collect();
-        for asked in unknown.chunks(FOLDERS_PER_WINDOW) {
-            let refused = "You did not allow mPlay3r to share these folders.";
-            self.ask(&mut agreements, refused, share_question(asked), ask)?;
-        }
-        agreements.folders.extend(unknown);
+        // Looking for a network folder already contacts its server: the question comes first.
+        self.ask_to_share(&mut agreements, names.iter().filter(|name| is_remote(name)).map(Path::new), ask)?;
+        let folders = real_folders(&names)?;
+        self.ask_to_share(&mut agreements, folders.iter().map(PathBuf::as_path), ask)?;
 
         // A link followed before the question may lead elsewhere now.
-        if real_folders(raw_folders)? != folders {
+        if real_folders(&names)? != folders {
             return Err("The shared folders have changed: try again.".to_string());
         }
         folders
@@ -114,6 +109,35 @@ impl Confirmations {
             .map(|folder| folder.into_os_string().into_string())
             .collect::<Result<_, _>>()
             .map_err(|_| "Invalid shared folder path.".to_string())
+    }
+
+    fn ask_to_share<'a>(
+        &self,
+        agreements: &mut Agreements,
+        folders: impl Iterator<Item = &'a Path>,
+        ask: &dyn Fn(Question) -> Answer,
+    ) -> Result<(), String> {
+        // Sharing a folder shares its subfolders too.
+        let unknown: Vec<PathBuf> = folders
+            .map(|folder| PathBuf::from(path_for_js(folder)))
+            .filter(|folder| !agreements.folders.iter().any(|known| folder.starts_with(known)))
+            .collect();
+        for asked in unknown.chunks(FOLDERS_PER_WINDOW) {
+            let refused = "You did not allow mPlay3r to share these folders.";
+            self.ask(agreements, refused, share_question(asked), ask)?;
+        }
+        agreements.folders.extend(unknown);
+        Ok(())
+    }
+
+    /// Before contacting the computers a playlist cites.
+    pub fn allow_servers(&self, servers: &[String], ask: &dyn Fn(Question) -> Answer) -> Result<(), String> {
+        let mut agreements = self.agreements.lock().map_err(|_| "Confirmation unavailable.".to_string())?;
+        for asked in servers.chunks(FOLDERS_PER_WINDOW) {
+            let refused = "You did not allow mPlay3r to contact these computers.";
+            self.ask(&mut agreements, refused, servers_question(asked), ask)?;
+        }
+        Ok(())
     }
 
     /// `file` is canonical, and one of those the user has opened.
@@ -142,12 +166,12 @@ impl Confirmations {
     }
 }
 
-/// The folders as they will be shared, with the checks and the messages of the LAN server.
-fn real_folders(raw_folders: &[String]) -> Result<Vec<PathBuf>, String> {
+/// The folders asked for, with the checks and the messages of the LAN server. Does not look at the disk.
+fn folder_names(raw_folders: &[String]) -> Result<Vec<&str>, String> {
     if raw_folders.is_empty() {
         return Err("At least one shared folder must be specified.".to_string());
     }
-    let mut folders = Vec::new();
+    let mut names = Vec::new();
     for raw in raw_folders {
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
@@ -156,9 +180,18 @@ fn real_folders(raw_folders: &[String]) -> Result<Vec<PathBuf>, String> {
         if Path::new(trimmed).components().any(|part| part == Component::ParentDir) {
             return Err("Relative parent traversal (..) is forbidden in shared folders.".to_string());
         }
-        let folder = fs::canonicalize(trimmed).map_err(|_| format!("Shared folder does not exist: {trimmed}"))?;
+        names.push(trimmed);
+    }
+    Ok(names)
+}
+
+/// The folders as they will be shared.
+fn real_folders(names: &[&str]) -> Result<Vec<PathBuf>, String> {
+    let mut folders = Vec::new();
+    for name in names {
+        let folder = fs::canonicalize(name).map_err(|_| format!("Shared folder does not exist: {name}"))?;
         if !folder.is_dir() {
-            return Err(format!("Shared path is not a directory: {trimmed}"));
+            return Err(format!("Shared path is not a directory: {name}"));
         }
         if !folders.contains(&folder) {
             folders.push(folder);
@@ -180,6 +213,22 @@ fn share_question(folders: &[PathBuf]) -> Question {
         accept: "Share",
         accept_all: None,
         refuse: "Do not share",
+    }
+}
+
+fn servers_question(servers: &[String]) -> Question {
+    let list: Vec<String> = servers.iter().map(|server| shown(Path::new(server))).collect();
+    Question {
+        title: "Contact another computer?",
+        text: format!(
+            "This playlist has files on another computer:\n\n{}\n\n\
+             To find them, Windows would connect to it, and could send it your sign-in details.\n\
+             Agree only if you know this computer.",
+            list.join("\n")
+        ),
+        accept: "Connect",
+        accept_all: None,
+        refuse: "Do not connect",
     }
 }
 
@@ -362,7 +411,8 @@ mod tests {
         for (folder, message) in [
             ("  ".to_string(), "Invalid shared folder path."),
             ("/mu\0sic".to_string(), "Invalid shared folder path."),
-            (dirs.path("music/../music"), "Relative parent traversal"),
+            // As a page writes it: Windows resolves `..` when it is added to a path with a `\\?\` prefix.
+            (format!("{}/../music", path_for_js(&dirs.0)), "Relative parent traversal"),
             (dirs.path("missing"), "Shared folder does not exist"),
         ] {
             let error = share(&Confirmations::default(), &[dirs.path("music"), folder], &user).unwrap_err();

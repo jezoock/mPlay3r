@@ -4,9 +4,6 @@ import {
   AudioEngine,
   DEFAULT_EQUALIZER_STATE,
   DEFAULT_PALETTE,
-  extractLocalFileMetadata,
-  isAudioFilename,
-  isPlaylistFilename,
   isValidPalette,
   loadPersistedState,
   PALETTES,
@@ -42,6 +39,7 @@ import type {
 } from '../../plugins/types';
 import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
 import { runShortcut } from './keyboard';
+import { readLocalFile } from './local-files';
 import {
   claimMediaSession,
   getMediaSessionOwner,
@@ -396,37 +394,12 @@ export class MPlay3rApp {
     }
     const session = this.session;
 
-    const readInputs = async (file: File): Promise<TrackInput[]> => {
-      // `#` and `?` are part of a file name: they must not hide its extension.
-      const name = file.name.replace(/[#?]/g, '_');
-      if (isPlaylistFilename(name)) {
-        return parsePlaylistContent(await file.text(), name);
-      }
-      if (!isAudioFilename(name) && !file.type.startsWith('audio/')) {
-        return [];
-      }
-      // Fails for a file deleted or forbidden since it was chosen; the tag reader would not say so.
-      await file.slice(0, 1).arrayBuffer();
-      const meta = await extractLocalFileMetadata(file);
-      return [
-        {
-          src: URL.createObjectURL(file),
-          title: meta.title,
-          artist: meta.artist,
-          album: meta.album,
-          format: meta.format,
-          fileName: file.name,
-          isObjectUrl: true,
-        },
-      ];
-    };
-
     // Files are read a few at a time, in order; an unreadable one is skipped and reported.
     const batchSize = 6;
     const audioInputs: TrackInput[] = [];
     let unreadable = 0;
     for (let start = 0; start < files.length; start += batchSize) {
-      const results = await Promise.allSettled(files.slice(start, start + batchSize).map(readInputs));
+      const results = await Promise.allSettled(files.slice(start, start + batchSize).map(readLocalFile));
       for (const result of results) {
         if (result.status === 'fulfilled') {
           audioInputs.push(...result.value);

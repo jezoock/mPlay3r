@@ -44,6 +44,14 @@ import type {
 } from '../../plugins/types';
 import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
 import { runShortcut } from './keyboard';
+import {
+  claimMediaSession,
+  getMediaSessionOwner,
+  joinMediaSession,
+  releaseMediaSession,
+  updateMediaSessionMetadata,
+  updateMediaSessionState,
+} from './media-session';
 import { createPluginMounts } from './plugin-mounts';
 import { followContentSize } from './window-autosize';
 
@@ -53,9 +61,6 @@ let instanceCounter = 0;
 const PERSIST_DELAY_MS = 200;
 /** Attributes of the markup that take precedence over the saved state. */
 const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
-
-/** The players of the page. MediaSession is shared: the last one of the list owns it. */
-const livePlayers: MPlay3rApp[] = [];
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -146,7 +151,8 @@ export class MPlay3rApp {
 
   private playerId = '';
   private engine!: AudioEngine;
-  private playlist!: PlaylistStore;
+  /** Not private: read by `media-session.ts`. */
+  playlist!: PlaylistStore;
   private pluginHost!: PluginHost;
   private unsubscribePluginHost?: PluginDisposer;
   private slotMounts = createPluginMounts();
@@ -238,7 +244,7 @@ export class MPlay3rApp {
       return;
     }
     await this.engine.play(active.src);
-    this.updateMediaSessionMetadata(active);
+    updateMediaSessionMetadata(this, active);
   }
 
   @Method()
@@ -356,7 +362,7 @@ export class MPlay3rApp {
     this.currentTime = 0;
     this.duration = track.duration ?? 0;
     await this.engine.play(track.src);
-    this.updateMediaSessionMetadata(track);
+    updateMediaSessionMetadata(this, track);
   }
 
   @Method()
@@ -374,7 +380,7 @@ export class MPlay3rApp {
         this.emitTrackChange(first, 0);
         if (autoplayIfEmpty) {
           await this.engine.play(first.src);
-          this.updateMediaSessionMetadata(first);
+          updateMediaSessionMetadata(this, first);
         } else {
           this.engine.loadSource(first.src);
         }
@@ -546,7 +552,7 @@ export class MPlay3rApp {
         this.showTime();
       } else if (wasPlaying) {
         await this.engine.play(nextTrack.src);
-        this.updateMediaSessionMetadata(nextTrack);
+        updateMediaSessionMetadata(this, nextTrack);
       } else {
         this.engine.loadSource(nextTrack.src);
       }
@@ -751,7 +757,7 @@ export class MPlay3rApp {
     this.syncPlaylistView();
     const current = this.playlist.getCurrentTrack();
     if (current && current.id === trackId) {
-      this.updateMediaSessionMetadata(current);
+      updateMediaSessionMetadata(this, current);
       this.emitTrackChange(current, this.currentIndex);
     }
     return true;
@@ -792,7 +798,7 @@ export class MPlay3rApp {
 
   @Listen('keydown', { target: 'window' })
   handleKeyDown(event: KeyboardEvent) {
-    runShortcut(event, this, livePlayers[livePlayers.length - 1]);
+    runShortcut(event, this, getMediaSessionOwner());
   }
 
   @Listen('pagehide', { target: 'window' })
@@ -892,7 +898,7 @@ export class MPlay3rApp {
       await this.loadTracksProp(this.tracks);
     }
     if (session === this.session) {
-      this.joinMediaSession();
+      joinMediaSession(this);
       this.observeWindowSize();
       if (this.rendered) {
         void this.pluginHost.restore();
@@ -909,9 +915,9 @@ export class MPlay3rApp {
           this.errorMessage = '';
         }
         if (status === 'playing') {
-          this.claimMediaSession();
+          claimMediaSession(this);
         } else {
-          this.updateMediaSessionState();
+          updateMediaSessionState(this);
         }
         this.emitState();
       },
@@ -999,7 +1005,7 @@ export class MPlay3rApp {
     this.session += 1;
     this.restoring = false;
     this.pendingNotice = undefined;
-    this.releaseMediaSession();
+    releaseMediaSession(this);
     this.stopFollowingSize?.();
     this.stopFollowingSize = undefined;
     this.slotMounts.clear();
@@ -1062,7 +1068,7 @@ export class MPlay3rApp {
       this.currentTime = 0;
       this.duration = result.track.duration ?? 0;
       await this.engine.play(result.track.src);
-      this.updateMediaSessionMetadata(result.track);
+      updateMediaSessionMetadata(this, result.track);
       return;
     }
     if (result.action === 'stop') {
@@ -1296,106 +1302,6 @@ export class MPlay3rApp {
     this.toasterEl.mods = variant ? [variant] : [];
     this.toasterEl.messages = [message];
     await this.toasterEl.displayToast?.();
-  }
-
-  /** Takes a place behind the owner of MediaSession while it is in use; else the last player loaded owns it. */
-  private joinMediaSession(): void {
-    if (livePlayers.includes(this)) {
-      return;
-    }
-    const owner = livePlayers[livePlayers.length - 1];
-    if (owner?.status === 'playing' || owner?.status === 'paused') {
-      livePlayers.unshift(this);
-    } else {
-      this.claimMediaSession();
-    }
-  }
-
-  private claimMediaSession(): void {
-    const previous = livePlayers[livePlayers.length - 1];
-    if (livePlayers.includes(this)) {
-      livePlayers.splice(livePlayers.indexOf(this), 1);
-    }
-    livePlayers.push(this);
-    this.setMediaSessionHandlers(true);
-    if (this.status !== 'stopped') {
-      this.updateMediaSessionMetadata(this.playlist.getCurrentTrack());
-    } else if (previous && previous !== this) {
-      this.updateMediaSessionMetadata(null);
-    }
-    this.updateMediaSessionState();
-  }
-
-  /** Leaves the players of the page; the owner of MediaSession clears it and hands it over. */
-  private releaseMediaSession(): void {
-    const index = livePlayers.indexOf(this);
-    if (index < 0) {
-      return;
-    }
-    if (index === livePlayers.length - 1) {
-      this.setMediaSessionHandlers(false);
-      this.status = 'stopped';
-      this.updateMediaSessionMetadata(null);
-      this.updateMediaSessionState();
-      livePlayers.pop();
-      livePlayers[livePlayers.length - 1]?.claimMediaSession();
-    } else {
-      livePlayers.splice(index, 1);
-    }
-  }
-
-  private ownsMediaSession(): boolean {
-    return livePlayers[livePlayers.length - 1] === this && typeof navigator !== 'undefined' && 'mediaSession' in navigator;
-  }
-
-  private setMediaSessionHandlers(active: boolean): void {
-    if (!this.ownsMediaSession()) {
-      return;
-    }
-    const handlers: Array<[MediaSessionAction, () => Promise<void>]> = [
-      ['play', () => this.play()],
-      ['pause', () => this.pause()],
-      ['stop', () => this.stop()],
-      ['previoustrack', () => this.previous()],
-      ['nexttrack', () => this.next()],
-      ['seekbackward', () => this.seekRelative(-10)],
-      ['seekforward', () => this.seekRelative(10)],
-    ];
-    for (const [action, handler] of handlers) {
-      try {
-        navigator.mediaSession.setActionHandler(action, active ? () => void handler() : null);
-      } catch {
-        // Some WebViews do not support every MediaSession action.
-      }
-    }
-  }
-
-  private updateMediaSessionMetadata(track: Track | null): void {
-    if (!this.ownsMediaSession() || typeof MediaMetadata === 'undefined') {
-      return;
-    }
-    try {
-      navigator.mediaSession.metadata = track
-        ? new MediaMetadata({
-            title: track.title,
-            artist: track.artist || 'mPlay3r',
-            album: track.album || '',
-          })
-        : null;
-    } catch {
-      // Ignore MediaMetadata failures.
-    }
-  }
-
-  private updateMediaSessionState(): void {
-    if (!this.ownsMediaSession()) {
-      return;
-    }
-    try {
-      navigator.mediaSession.playbackState = this.status === 'playing' ? 'playing' : this.status === 'paused' ? 'paused' : 'none';
-    } catch {
-      // Ignore playbackState errors.
-    }
   }
 
   /** Updates the time shown by the transport, after a change that does not render the root; `el` comes from each render. */

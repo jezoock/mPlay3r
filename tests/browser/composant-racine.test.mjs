@@ -704,7 +704,7 @@ test('a desktop playlist is resolved with Windows paths', async t => {
 });
 
 test('the files asked for are those the application authorizes when the playlist is chosen', async t => {
-  // Shared with the tests of `src-tauri/src/audio_grants.rs`.
+  // Shared with the tests of `src-tauri/plugin/src/audio_grants.rs`.
   const { cases } = JSON.parse(readFileSync(new URL('../fixtures/playlist-paths.json', import.meta.url), 'utf8'));
   let current;
   const { page, tauri } = await open(t, {

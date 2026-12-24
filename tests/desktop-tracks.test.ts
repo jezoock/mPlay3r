@@ -97,7 +97,7 @@ describe('tracks of the desktop application', () => {
   });
 
   it('asks for the paths which the application authorizes when the playlist is chosen', async () => {
-    // Shared with the tests of `src-tauri/src/audio_grants.rs`.
+    // Shared with the tests of `src-tauri/plugin/src/audio_grants.rs`.
     const file = path.join(import.meta.dirname, 'fixtures', 'playlist-paths.json');
     const { cases } = JSON.parse(fs.readFileSync(file, 'utf8')) as {
       cases: Array<{ name: string; file: string; dir?: string; content: string; asked: string[] }>;

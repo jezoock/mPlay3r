@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-mplay3r"
+version.workspace = true
+description = "mPlay3r inside a Tauri application: local files, playlists, tags and LAN sharing"
+authors = ["jezoock"]
+license = "PolyForm-Noncommercial-1.0.0"
+edition = "2021"
+links = "tauri-plugin-mplay3r"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = "2"
+tauri-plugin-dialog = "2"

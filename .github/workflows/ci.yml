@@ -75,11 +75,11 @@ jobs:
           mkdir -p www
           printf '<!doctype html><title>mPlay3r</title>\n' > www/index.html
       - name: Run Rust unit tests (portable, HTTP Range streaming, allowlist)
-        run: .github/scripts/run-annotated.sh "Rust cargo test failed" cargo test --manifest-path src-tauri/Cargo.toml
+        run: .github/scripts/run-annotated.sh "Rust cargo test failed" cargo test --workspace --manifest-path src-tauri/Cargo.toml
       - name: Verify Rust release-ready targets compile cleanly
-        run: .github/scripts/run-annotated.sh "Rust cargo check failed" cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+        run: .github/scripts/run-annotated.sh "Rust cargo check failed" cargo check --workspace --manifest-path src-tauri/Cargo.toml --all-targets
       - name: Lint Rust (clippy, warnings are errors)
-        run: .github/scripts/run-annotated.sh "Rust clippy failed" cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: .github/scripts/run-annotated.sh "Rust clippy failed" cargo clippy --workspace --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   desktop-windows:
     name: Desktop Tauri v2 (Rust Tests on Windows)
@@ -100,4 +100,4 @@ jobs:
           mkdir -p www
           printf '<!doctype html><title>mPlay3r</title>\n' > www/index.html
       - name: Run Rust unit tests (Windows and network paths)
-        run: .github/scripts/run-annotated.sh "Rust cargo test failed on Windows" cargo test --lib --manifest-path src-tauri/Cargo.toml
+        run: .github/scripts/run-annotated.sh "Rust cargo test failed on Windows" cargo test --workspace --lib --manifest-path src-tauri/Cargo.toml

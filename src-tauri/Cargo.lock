@@ -1662,12 +1662,10 @@ dependencies = [
 name = "mplay3r"
 version = "0.2.0"
 dependencies = [
- "percent-encoding",
- "serde",
- "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tauri-plugin-mplay3r",
 ]
 
 [[package]]
@@ -2960,6 +2958,18 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "url",
+]
+
+[[package]]
+name = "tauri-plugin-mplay3r"
+version = "0.2.0"
+dependencies = [
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "tauri-plugin-dialog",
 ]
 
 [[package]]

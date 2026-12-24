@@ -1,0 +1,27 @@
+[default]
+description = "Plays the audio files the user chooses, reads and saves playlists, and remembers the state of the player."
+permissions = ["allow-player"]
+
+[[permission]]
+identifier = "allow-player"
+description = "Native dialogs for files, folders and playlists, files chosen earlier, and state of the player."
+commands.allow = [
+  "get_app_info",
+  "pick_audio_files",
+  "pick_audio_folder",
+  "resolve_audio_paths",
+  "pick_playlist_file",
+  "save_playlist_file",
+  "load_persisted_state",
+  "save_persisted_state",
+]
+
+[[permission]]
+identifier = "allow-lan-sharing"
+description = "Shares folders on the local network: opens a port, after the user has accepted the folders."
+commands.allow = ["start_lan_share_server", "stop_lan_share_server", "get_lan_share_status"]
+
+[[permission]]
+identifier = "allow-write-tags"
+description = "Writes the title, artist and album in an MP3 file, after the user has accepted."
+commands.allow = ["write_audio_tags"]

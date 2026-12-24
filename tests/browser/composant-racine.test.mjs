@@ -746,6 +746,28 @@ test('failed native pickers and commands show a message', async t => {
   await toast(page, 'Unable to export the playlist: boom save_playlist_file');
 });
 
+test('the player starts when the application cannot describe itself', async t => {
+  const index = readFileSync(new URL('../../www/index.html', import.meta.url), 'utf8');
+  const tracks = JSON.stringify([track('From the page')]);
+  harness.server.setFile('/desktop.html', index.replace('<mplay3r-app ', `<mplay3r-app tracks='${tracks}' `));
+  const { page, tauri } = await open(t, {
+    path: '/desktop.html',
+    tauri: cmd => {
+      if (cmd === 'get_app_info') {
+        throw new Error('no answer');
+      }
+      return undefined;
+    },
+  });
+
+  // What comes after the question: the tracks of the page, the media keys and the size of the window.
+  const state = await waitForState(page, s => s.tracks.length === 1);
+  assert.deepEqual(titles(state), ['From the page']);
+  assert.ok((await activeHandlers(page)).includes('play'));
+  await tauri.waitForCall('window_resize_to_content');
+  assert.equal(await page.locator('mplay3r-app.--frameless').count(), 1);
+});
+
 test('a playlist whose paths cannot be checked shows a message', async t => {
   const { page } = await open(t, {
     tauri: cmd => {

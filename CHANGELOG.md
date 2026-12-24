@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Desktop on Linux**: local files can be played. They are served by a loopback-only server that requires a random token renewed at each launch, because WebKitGTK cannot play `mplay3r://` addresses. Long tracks streamed from a LAN library keep their full duration and can be seeked, and the play button stays right after a seek.
 - **Moving or removing the player**: moving `<mplay3r-app>` elsewhere in the page no longer empties its playlist or stops its playback. A removed player saves its state, releases everything (media keys included) and works again when put back, with the tracks added in the meantime.
 - **Keyboard shortcuts**: a key already used by a control or by the page is ignored, and several players no longer react to the same key.
-- **Import errors**: unreadable or missing files and failed native dialogs are reported. A slow desktop start no longer replaces the saved playlist with an empty one.
+- **Import errors**: unreadable or missing files and failed native dialogs are reported. A slow desktop start no longer replaces the saved playlist with an empty one, and the player starts even if the application fails to describe itself.
 - **Playlists**: a track with a non-text field no longer empties the whole playlist, reordering a filtered list keeps the hidden tracks in place, and web exports contain file names instead of `blob:` addresses.
 - **Local tags**: ID3v1 tags and ID3v2 tags longer than 64 KB are read, and multiple values are separated by `; `.
 - **MP3 tag editing**: covers, lyrics, comments and custom fields are kept in ID3v2.2, ID3v2.3 and ID3v2.4 files. A file whose tag cannot be rewritten safely is left untouched, with an explicit error.

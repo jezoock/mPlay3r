@@ -21,6 +21,7 @@ import type {
   PlatformBridge,
   PlaybackStatus,
   PlayerSnapshot,
+  StorageAdapter,
   RepeatMode,
   SettingsTab,
   Track,
@@ -203,6 +204,7 @@ export class MPlay3rApp {
       tracks: this.playlist.getTracks(),
       palette: this.palette === 'inherit' ? this.savedPalette : this.palette,
     }),
+    () => this.getStorage(),
   );
   private stopFollowingSize?: () => void;
   private dragDepth = 0;
@@ -900,7 +902,7 @@ export class MPlay3rApp {
   }
 
   private handleHostMouseDown = (event: MouseEvent) => {
-    if (!this.desktopInfo.isDesktop || event.button !== 0) {
+    if (!this.ownsWindow() || event.button !== 0) {
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -1203,7 +1205,7 @@ export class MPlay3rApp {
   }
 
   private async restorePersistedState(session: number): Promise<void> {
-    const saved = await loadPersistedState();
+    const saved = await loadPersistedState(this.getStorage());
     if (session !== this.session) {
       return;
     }
@@ -1294,6 +1296,16 @@ export class MPlay3rApp {
 
   private getPlatform(): PlatformBridge | undefined {
     return this.platform ?? getDefaultPlatformBridge();
+  }
+
+  private getStorage(): StorageAdapter | undefined {
+    const bridge = this.getPlatform();
+    return bridge?.isDesktop() ? bridge.storage : undefined;
+  }
+
+  /** Whether the native window is the player, and not that of an application which has a player. */
+  private ownsWindow(): boolean {
+    return this.desktopInfo.isDesktop && Boolean(this.getPlatform()?.startWindowDrag);
   }
 
   private syncPlaylistView(): void {
@@ -1441,7 +1453,7 @@ export class MPlay3rApp {
           'mp-app': true,
           '--compact': this.compact,
           '--dragging': this.isDraggingFiles,
-          '--frameless': this.desktopInfo.isDesktop,
+          '--frameless': this.ownsWindow(),
           '--headless': this.headless || customThemeLayout,
           '--inherit': this.palette === 'inherit',
           '--mini': this.mini && !this.headless,
@@ -1516,7 +1528,7 @@ export class MPlay3rApp {
               miniLabel={this.miniOffered ? labels.reduce : ''}
               takeFocus={this.miniFocus}
               isPortable={this.desktopInfo.isPortable}
-              isDesktop={this.desktopInfo.isDesktop}
+              isDesktop={this.ownsWindow()}
               alwaysOnTop={this.alwaysOnTop}
             />
 

@@ -1,6 +1,6 @@
 [package]
 name = "mplay3r"
-version = "0.1.0"
+version = "0.2.0"
 description = "mPlay3r — Lightweight Winamp-inspired audio player"
 authors = ["jezoock"]
 license = "MIT"

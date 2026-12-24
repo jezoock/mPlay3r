@@ -179,14 +179,13 @@ export interface PlatformBridge {
   resizeWindowToContent?(width: number, height: number): Promise<void>;
 }
 
-/** The texts of the player reduced to one line (`mini`), and of the button which brings the line back. */
+/** The texts of the line which controls a player (`<mp-mini>`). */
 export interface MiniLabels {
+  /** The name of the group of buttons. */
   player: string;
   previous: string;
   play: string;
   pause: string;
   next: string;
   noTrack: string;
-  expand: string;
-  reduce: string;
 }

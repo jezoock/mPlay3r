@@ -16,7 +16,6 @@ import {
 import type {
   DesktopAppInfo,
   EqualizerState,
-  MiniLabels,
   PaletteId,
   PlatformBridge,
   PlaybackStatus,
@@ -58,17 +57,6 @@ let instanceCounter = 0;
 
 /** Default values of the settings that take precedence over the saved state when the page gives them (attribute or property). */
 const PAGE_SETTINGS = { palette: DEFAULT_PALETTE, showEqualizer: false, showPlaylist: true, compact: false };
-
-const MINI_LABELS: MiniLabels = {
-  player: 'mPlay3r audio player',
-  previous: 'Previous track',
-  play: 'Play',
-  pause: 'Pause',
-  next: 'Next track',
-  noTrack: 'No track',
-  expand: 'Show the whole player',
-  reduce: 'Reduce to one line',
-};
 
 /** Only the desktop application needs this code: the player of a web page never loads it. */
 const loadDesktopTracks = () => import('./desktop-tracks');
@@ -113,10 +101,6 @@ export class MPlay3rApp {
   @Prop() tracks?: TrackInput[] | string;
   /** Enables compact Winamp-style windowshade layout. */
   @Prop({ mutable: true, reflect: true }) compact: boolean = undefined!;
-  /** Reduces the player to one line: the controls and the name of the track. It belongs to the page, and is never saved. */
-  @Prop({ mutable: true, reflect: true }) mini = false;
-  /** Texts of the line (`mini`), in the language of the page. Those left out are in English. */
-  @Prop() labels?: Partial<MiniLabels>;
   /** Whether the 10-band equalizer drawer is open. */
   @Prop({ mutable: true, reflect: true }) showEqualizer: boolean = undefined!;
   /** Whether the playlist drawer is open. */
@@ -171,8 +155,6 @@ export class MPlay3rApp {
   @Event() mpEqChange!: EventEmitter<EqualizerState>;
   /** Emitted whenever the active color palette changes. */
   @Event() mpPaletteChange!: EventEmitter<{ palette: PaletteId }>;
-  /** Emitted when the player is reduced to one line, or shown whole again. */
-  @Event() mpMiniChange!: EventEmitter<{ mini: boolean }>;
   /** Emitted on playback or file-loading errors. */
   @Event() mpError!: EventEmitter<{ message: string }>;
 
@@ -215,10 +197,6 @@ export class MPlay3rApp {
   private pageSettings: string[] = [];
   /** Written in the saved state in the place of `inherit`: the last palette of the player itself. */
   private savedPalette = DEFAULT_PALETTE;
-  /** Only a player that its page has reduced to one line has a button to go back to it. */
-  private miniOffered = false;
-  /** The button which had the focus is replaced by its counterpart. */
-  private miniFocus = false;
   private released = false;
   private rendered = false;
   private pendingNotice?: [message: string, variant: '' | 'success' | 'warning' | 'error'];
@@ -240,13 +218,6 @@ export class MPlay3rApp {
     this.persistence.schedule();
   }
 
-  @Watch('mini')
-  miniWatcher(next: boolean) {
-    this.miniOffered = true;
-    this.miniFocus = this.host.contains(document.activeElement);
-    this.mpMiniChange.emit({ mini: next });
-  }
-
   @Watch('showSettings')
   showSettingsWatcher(next: boolean) {
     this.showStore = next && this.settingsTab === 'store';
@@ -257,7 +228,7 @@ export class MPlay3rApp {
       dialog?.close();
       // What opened the window is gone, or never had the focus: browsers may leave it in the closed window for a while.
       if (document.activeElement === document.body || dialog?.contains(document.activeElement)) {
-        this.host.querySelector<HTMLElement>('.mp-header__settings, .mp-mini__toggle')?.focus();
+        this.host.querySelector<HTMLElement>('.mp-header__settings')?.focus();
       }
     }
   }
@@ -294,7 +265,6 @@ export class MPlay3rApp {
         this.pageSettings.push(name);
       }
     }
-    this.miniOffered = this.mini;
     if (this.showStore) {
       this.showStoreWatcher(true);
     }
@@ -705,9 +675,9 @@ export class MPlay3rApp {
 
   @Method()
   async toggleEqualizer(): Promise<void> {
-    this.showEqualizer = this.mini || !this.showEqualizer;
-    if (this.showEqualizer) {
-      this.showPanels();
+    this.showEqualizer = !this.showEqualizer;
+    if (this.showEqualizer && this.compact) {
+      this.compact = false;
     }
     this.persistence.schedule();
     this.emitState();
@@ -715,9 +685,9 @@ export class MPlay3rApp {
 
   @Method()
   async togglePlaylist(): Promise<void> {
-    this.showPlaylist = this.mini || !this.showPlaylist;
-    if (this.showPlaylist) {
-      this.showPanels();
+    this.showPlaylist = !this.showPlaylist;
+    if (this.showPlaylist && this.compact) {
+      this.compact = false;
     }
     this.persistence.schedule();
     this.emitState();
@@ -728,12 +698,6 @@ export class MPlay3rApp {
     this.compact = !this.compact;
     this.persistence.schedule();
     this.emitState();
-  }
-
-  /** Reduces the player to one line, or shows it whole. */
-  @Method()
-  async toggleMini(): Promise<void> {
-    this.mini = !this.mini;
   }
 
   @Method()
@@ -830,13 +794,13 @@ export class MPlay3rApp {
       if (!target) {
         return;
       }
-      this.activePluginPanelKey = this.activePluginPanelKey === target.key && !this.mini ? '' : target.key;
+      this.activePluginPanelKey = this.activePluginPanelKey === target.key ? '' : target.key;
     } else {
-      this.activePluginPanelKey = this.activePluginPanelKey && !this.mini ? '' : this.activePluginPanelKey || panelSlots[0].key;
+      this.activePluginPanelKey = this.activePluginPanelKey ? '' : panelSlots[0].key;
     }
 
-    if (this.activePluginPanelKey) {
-      this.showPanels();
+    if (this.activePluginPanelKey && this.compact) {
+      this.compact = false;
     }
   }
 
@@ -958,12 +922,6 @@ export class MPlay3rApp {
   //#endregion
 
   //#region INTERNAL HELPERS
-
-  /** The panels are hidden in the reduced layouts. */
-  private showPanels(): void {
-    this.compact = false;
-    this.mini = false;
-  }
 
   /** Creates the engine, playlist and plugin host, then loads what is saved. Runs again after a removal. */
   private async startPlayer(): Promise<void> {
@@ -1420,21 +1378,7 @@ export class MPlay3rApp {
     const panelSlots = this.pluginSlots.filter(s => s.slot === 'panel');
     const activePanel = panelSlots.find(s => s.key === this.activePluginPanelKey) ?? null;
     const activeTheme = this.activePluginTheme;
-    const customThemeLayout = Boolean(activeTheme?.mountLayout) && !this.mini;
-    const labels = { ...MINI_LABELS, ...this.labels };
-    // A theme with a layout of its own has no button to go back to the line, which then stays on top of it.
-    const line = (this.mini || (customThemeLayout && this.miniOffered)) && (
-      <div class="mp-app__shell" key="line" role="region" aria-label={labels.player}>
-        <mp-mini
-          playerTarget={targetSelector}
-          labels={labels}
-          playing={this.status === 'playing'}
-          track={currentTrack}
-          expanded={!this.mini}
-          takeFocus={this.miniFocus}
-        />
-      </div>
-    );
+    const customThemeLayout = Boolean(activeTheme?.mountLayout);
 
     return (
       <Host
@@ -1445,7 +1389,6 @@ export class MPlay3rApp {
           '--frameless': this.desktopInfo.isDesktop,
           '--headless': this.headless || customThemeLayout,
           '--inherit': this.palette === 'inherit',
-          '--mini': this.mini && !this.headless,
           '--settings': this.showSettings && !this.headless,
           [`--status-${this.status}`]: true,
         }}
@@ -1494,11 +1437,9 @@ export class MPlay3rApp {
           onChange={this.handleFileInputChange}
         />
 
-        {!this.headless && line}
-
         {this.headless ? (
           <slot />
-        ) : this.mini ? null : customThemeLayout && activeTheme ? (
+        ) : customThemeLayout && activeTheme ? (
           <div
             class="mp-slot --theme-root"
             key={activeTheme.key}
@@ -1514,8 +1455,6 @@ export class MPlay3rApp {
               hasPluginPanels={panelSlots.length > 0}
               showPluginPanel={Boolean(activePanel)}
               compact={this.compact}
-              miniLabel={this.miniOffered ? labels.reduce : ''}
-              takeFocus={this.miniFocus}
               isPortable={this.desktopInfo.isPortable}
               isDesktop={this.desktopInfo.isDesktop}
               alwaysOnTop={this.alwaysOnTop}

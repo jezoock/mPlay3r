@@ -3,7 +3,7 @@
 // Palette `inherit`: the colors, fonts and radii of the page, through its dot-stash tokens. The grays of dot-stash go from the
 // page (`white`) to the text (`black`), in the dark mode of a page too. The player lies on the surface of the page: no card,
 // and the accent only on what is active or playing.
-.mp-app.--inherit {
+:is(.mp-app, .mp-mini).--inherit {
   --mp-bg: #{ds-color(gray, white)};
   --mp-surface: #{ds-color(gray, white)};
   --mp-surface-alt: #{ds-color(gray, lighter)};
@@ -12,7 +12,9 @@
   --mp-text-muted: #{ds-color(gray, dark)};
   --mp-accent-contrast: #{ds-color(gray, white)};
   --mp-accent-soft: #{ds-color(gray, lighter)};
+}
 
+.mp-app.--inherit {
   .mp-app__shell {
     overflow: visible;
     border: 0;
@@ -21,7 +23,6 @@
     box-shadow: none;
   }
 
-  .mp-mini,
   .mp-header,
   .mp-transport,
   .mp-equalizer,
@@ -62,10 +63,6 @@
 
       &__toggles {
         flex: 1;
-      }
-
-      .mp-mini__toggle {
-        margin-inline-start: auto;
       }
     }
   }
@@ -121,6 +118,12 @@
     }
   }
 
+  ds-toggle {
+    --ds-toggle-track-color: var(--mp-border);
+    --ds-toggle-knob-color: var(--mp-text-muted);
+    --ds-toggle-knob-checked-color: #{ds-color(primary, base)};
+  }
+
   .mp-equalizer__curve-line {
     stroke: var(--mp-text-muted);
   }
@@ -165,6 +168,16 @@
     .ds-control.--active,
     .mp-track.--active {
       outline: 1px solid Highlight;
+    }
+
+    // A switch is only made of backgrounds, which the browser removes.
+    .ds-toggle.--switch {
+      outline: 1px solid ButtonText;
+
+      &::after {
+        background-color: ButtonText;
+        forced-color-adjust: none;
+      }
     }
   }
 

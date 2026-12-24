@@ -1,6 +1,6 @@
 /**
- * The player inside another application: one line (`mini`), the colors of its page (`palette="inherit"`), its texts
- * (`labels`), and the settings the page gives as attributes or as properties.
+ * A player inside another application: the line which controls it from elsewhere in the page (`<mp-mini>`), the colors of
+ * the page (`palette="inherit"`), and the settings the page gives as attributes or as properties.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -30,51 +30,55 @@ const savedState = page => page.evaluate(key => JSON.parse(localStorage.getItem(
 const style = (page, selector, property) => page.locator(selector).evaluate((el, name) => getComputedStyle(el)[name], property);
 const hasStyle = (page, selector, property, value) =>
   waitFor(async () => (await style(page, selector, property)) === value, { message: `${selector}: ${property} is not ${value}` });
-const focusedName = page => page.evaluate(() => document.activeElement.getAttribute('aria-label'));
-const hasFocus = (page, name) => waitFor(async () => (await focusedName(page)) === name, { message: `"${name}" has not the focus` });
-const line = page => page.locator('mplay3r-app .mp-mini');
+const line = page => page.locator('#line');
+const lineShows = (page, name) => line(page).locator('.mp-mini__name', { hasText: name }).waitFor();
+const PLAYER = '<mplay3r-app id="player"></mplay3r-app>';
+const LINE = '<mp-mini id="line" target="#player"></mp-mini>';
 
 test('is exactly one line at any width, and cuts the name of the track', async t => {
-  const { page } = await open(t, { markup: '<mplay3r-app mini></mplay3r-app>' });
-  const player = page.locator('mplay3r-app');
+  const { page } = await open(t, { markup: LINE + PLAYER });
+  await line(page).getByRole('button', { name: 'Play' }).waitFor();
 
   const check = async situation => {
     for (const width of [200, 240, 480, 1200]) {
-      await player.evaluate((el, value) => (el.style.width = `${value}px`), width);
-      const { height, tops, outside, name } = await player.evaluate(el => {
+      const { height, middles, outside, name } = await line(page).evaluate((el, value) => {
+        el.style.width = `${value}px`;
         const box = el.getBoundingClientRect();
-        const parts = [...el.querySelectorAll('.mp-mini > *')].map(part => part.getBoundingClientRect());
+        const parts = [...el.children].map(part => part.getBoundingClientRect());
         const text = el.querySelector('.mp-mini__name');
         return {
           height: box.height,
-          tops: new Set(parts.map(part => part.top + part.height / 2)).size,
+          middles: new Set(parts.map(part => part.top + part.height / 2)).size,
           outside: parts.some((part, i) => part.left < (parts[i - 1]?.right ?? box.left) || part.right > box.right),
           name: { width: text.clientWidth, cut: text.scrollWidth > text.clientWidth },
         };
-      });
+      }, width);
       const where = `${situation}, ${width} px`;
-      assert.ok(height >= 36 && height <= 40, `${where}: ${height} px high`);
-      assert.equal(tops, 1, `${where}: on one line`);
+      assert.equal(height, 36, where);
+      assert.equal(middles, 1, `${where}: on one line`);
       assert.ok(!outside, `${where}: nothing overlaps or leaves the line`);
-      assert.ok(name.width > 40, `${where}: ${name.width} px for the name`);
-      assert.ok(situation === 'empty' || name.cut === width < 1200, `${where}: name cut`);
+      assert.ok(name.width > 80, `${where}: ${name.width} px for the name`);
+      assert.equal(name.cut, situation !== 'empty' && width < 1200, `${where}: name cut`);
     }
   };
 
   await check('empty');
-  assert.equal(await line(page).locator('.mp-mini__name').textContent(), 'No track');
-  const names = () =>
+  await lineShows(page, 'No track');
+  const buttons = () =>
     line(page)
       .getByRole('button')
-      .evaluateAll(all => all.map(el => el.getAttribute('aria-label')));
-  assert.deepEqual(await names(), ['Previous track', 'Play', 'Next track', 'Show the whole player']);
-  for (const name of ['Previous track', 'Next track']) {
-    assert.equal(await page.getByRole('button', { name }).getAttribute('aria-disabled'), 'true');
-  }
+      .evaluateAll(all => all.map(el => [el.getAttribute('aria-label'), el.disabled]));
+  assert.deepEqual(await buttons(), [
+    ['Previous track', true],
+    ['Play', false],
+    ['Next track', true],
+  ]);
 
   await callPlayer(page, 'addTracks', [[{ ...track(LONG_TITLE), artist: 'Someone' }, track('two')]]);
-  await line(page).getByRole('button', { name: 'Play', exact: true }).click();
+  await lineShows(page, LONG_TITLE);
+  await line(page).getByRole('button', { name: 'Play' }).click();
   await waitForState(page, s => s.currentTime > 0.1);
+  await line(page).getByRole('button', { name: 'Pause' }).waitFor();
   await check('playing');
   const name = line(page).locator('.mp-mini__name');
   assert.equal(await name.getAttribute('title'), `${LONG_TITLE} — Someone`);
@@ -82,146 +86,100 @@ test('is exactly one line at any width, and cuts the name of the track', async t
 
   await line(page).getByRole('button', { name: 'Next track' }).click();
   await waitForState(page, s => s.currentTrack.title === 'two' && s.currentTime > 0.1);
+  await lineShows(page, 'two');
+  await line(page).getByRole('button', { name: 'Previous track' }).click();
+  await lineShows(page, LONG_TITLE);
   await line(page).getByRole('button', { name: 'Pause' }).click();
   await waitForState(page, s => s.status === 'paused');
 });
 
-test('play without a track opens the file dialog, and files can be dropped on the line', async t => {
-  const { page } = await open(t, { markup: '<mplay3r-app mini></mplay3r-app>' });
-  const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    line(page).getByRole('button', { name: 'Play', exact: true }).click(),
-  ]);
-  await chooser.setFiles({ name: 'chosen.wav', mimeType: 'audio/wav', buffer: createWav({ seconds: 1 }) });
-  await waitForState(page, s => s.tracks.length === 1);
-
-  const data = await page.evaluateHandle(
-    bytes => {
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([new Uint8Array(bytes)], 'dropped.wav', { type: 'audio/wav' }));
-      return transfer;
-    },
-    [...createWav({ seconds: 1 })],
-  );
-  await line(page).dispatchEvent('dragenter', { dataTransfer: data });
-  await page.locator('mplay3r-app.--dragging').waitFor();
-  assert.ok((await page.locator('mplay3r-app').boundingBox()).height <= 40);
-  await line(page).dispatchEvent('drop', { dataTransfer: data });
-  await waitForState(page, s => s.tracks.length === 2);
+test('play without a track opens the file dialog of a hidden player', async t => {
+  const { page } = await open(t, { markup: `${LINE}<div hidden>${PLAYER}</div>` });
+  const play = line(page).getByRole('button', { name: 'Play' });
+  await page.locator('#line button:enabled').waitFor();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), play.click()]);
+  await chooser.setFiles({ name: 'chosen.wav', mimeType: 'audio/wav', buffer: createWav({ seconds: 5 }) });
+  await lineShows(page, 'chosen');
+  await play.click();
+  await waitForState(page, s => s.currentTime > 0.1);
 });
 
-test('goes to the whole player and back with the keyboard, without a break in the sound', async t => {
-  const { page } = await open(t, { markup: '<mplay3r-app mini></mplay3r-app>' });
-  await page.evaluate(() => {
-    window.__changes = [];
-    document.querySelector('mplay3r-app').addEventListener('mpMiniChange', event => window.__changes.push(event.detail.mini));
-  });
-  await callPlayer(page, 'addTracks', [[track('one')]]);
-  await callPlayer(page, 'play');
+test('two lines follow one player, and the sound does not depend on them', async t => {
+  const { page } = await open(t, { markup: `${LINE}<mp-mini id="second" target="#player"></mp-mini>${PLAYER}` });
+  await callPlayer(page, 'addTracks', [[track('one'), track('two')]]);
+  await line(page).getByRole('button', { name: 'Play' }).click();
+  await page.locator('#second').getByRole('button', { name: 'Pause' }).waitFor();
   await waitForState(page, s => s.currentTime > 0.1);
   await page.evaluate(() => {
-    window.__breaks = [];
-    document.querySelector('mplay3r-app').addEventListener('mpStateChange', event => {
-      if (event.detail.status !== 'playing') window.__breaks.push(event.detail.status);
+    window.__stops = [];
+    document.querySelector('#player').addEventListener('mpStateChange', ({ detail }) => {
+      if (detail.status !== 'playing') window.__stops.push(detail.status);
     });
+    window.__line = document.querySelector('#line');
+    window.__line.remove();
   });
+  const { currentTime } = await callPlayer(page, 'getState');
+  await waitForState(page, s => s.currentTime > currentTime + 0.2);
+  assert.deepEqual(await page.evaluate(() => window.__stops), []);
 
-  await line(page).getByRole('button', { name: 'Show the whole player' }).focus();
-  for (let turn = 0; turn < 2; turn += 1) {
-    const { currentTime } = await callPlayer(page, 'getState');
-    await page.keyboard.press('Enter');
-    await hasFocus(page, 'Reduce to one line');
-    await page.locator('mplay3r-app .mp-playlist').waitFor();
-    assert.equal(await line(page).count(), 0);
-    await page.keyboard.press('Enter');
-    await hasFocus(page, 'Show the whole player');
-    assert.equal(await page.locator('.mp-header, .mp-transport, .mp-playlist').count(), 0);
-    await waitForState(page, s => s.status === 'playing' && s.currentTime > currentTime);
-  }
-  assert.deepEqual(await page.evaluate(() => [window.__changes, window.__breaks]), [[false, true, false, true], []]);
-
-  // The page does it: the focus stays where the user has it.
-  await page.locator('#outside').focus();
-  await callPlayer(page, 'toggleMini');
-  await page.locator('mplay3r-app .mp-header .mp-mini__toggle').waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'outside');
+  // What happens meanwhile is known once it is back.
+  await callPlayer(page, 'next');
+  await waitForState(page, s => s.status === 'playing' && s.currentTrack.title === 'two');
+  await page.evaluate(() => document.body.prepend(window.__line));
+  await lineShows(page, 'two');
+  await line(page).getByRole('button', { name: 'Pause' }).click();
+  await waitForState(page, s => s.status === 'paused');
+  await page.locator('#second').getByRole('button', { name: 'Play' }).waitFor();
 });
 
-test('what opens a panel leaves the line, and the Settings window opens over it', async t => {
-  const { page } = await open(t, { markup: '<mplay3r-app mini palette="inherit"></mplay3r-app>' });
-  const reduce = () => page.getByRole('button', { name: 'Reduce to one line' }).click();
-  const isMini = () => page.locator('mplay3r-app').evaluate(el => el.mini);
+test('finds a player which comes later, and the one which replaces it', async t => {
+  // The other player tells the test that the page is ready.
+  const { page } = await open(t, { markup: `${LINE}<mplay3r-app id="other" persist="false"></mplay3r-app>` });
+  await lineShows(page, 'No track');
+  assert.equal(await line(page).locator('button:enabled').count(), 0, 'nothing to control');
 
-  for (const [method, panel] of [
-    ['togglePlaylist', '.mp-playlist'],
-    ['toggleEqualizer', '.mp-equalizer'],
-    ['toggleEqualizer', '.mp-equalizer'],
-  ]) {
-    await callPlayer(page, method);
-    await page.locator(`mplay3r-app ${panel}`).waitFor();
-    await reduce();
-    await line(page).waitFor();
-  }
-
-  await page.evaluate(() =>
-    document.querySelector('mplay3r-app').registerPlugin({
-      manifest: { id: 'panel-x', name: 'X', version: '1.0.0', description: 'Test', category: 'dsp', permissions: ['ui-slot'] },
-      activate: ctx => void ctx.registerSlot({ id: 'p', slot: 'panel', mount: root => void (root.textContent = 'Panel of X') }),
-    }),
-  );
-  for (let turn = 0; turn < 2; turn += 1) {
-    await callPlayer(page, 'togglePluginPanel');
-    await page.getByText('Panel of X').waitFor();
-    await reduce();
-    await line(page).waitFor();
-  }
-
-  await callPlayer(page, 'toggleSettings', ['theme']);
-  await page.getByRole('dialog').getByText('Interface').waitFor();
-  assert.equal(await page.getByRole('dialog').getByText('Colors').count(), 0, 'the page chooses the colors');
-  assert.equal(await isMini(), true);
-  await page.keyboard.press('Escape');
-  await page.getByRole('dialog').waitFor({ state: 'detached' });
-  await hasFocus(page, 'Show the whole player');
-});
-
-test('a theme with a layout of its own gives way to the line, which then stays on top of it', async t => {
-  const { page } = await open(t, { markup: '<mplay3r-app mini></mplay3r-app>' });
-  await page.evaluate(() =>
-    document.querySelector('mplay3r-app').registerPlugin({
-      manifest: { id: 'theme', name: 'T', version: '1.0.0', description: 'Test', category: 'theme', permissions: ['theme'] },
-      activate(ctx) {
-        ctx.registerTheme({ id: 'layout-t', name: 'T', mountLayout: root => void (root.textContent = 'Layout of T') });
+  const put = (title, palette) =>
+    page.evaluate(
+      ([name, src, colors]) => {
+        const player = document.createElement('mplay3r-app');
+        Object.assign(player, { id: 'player', persist: false, palette: colors, tracks: name ? [{ src, title: name }] : undefined });
+        document.querySelector('#player')?.remove();
+        document.querySelector('main').append(player);
       },
-    }),
-  );
-  await page.evaluate(async () => {
-    const host = await document.querySelector('mplay3r-app').getPluginHost();
-    host.chooseTheme(host.getThemes()[0].key);
-  });
-  assert.equal(await page.getByText('Layout of T').count(), 0);
-  await line(page).getByRole('button', { name: 'Show the whole player' }).click();
-  await page.getByText('Layout of T').waitFor();
-  await line(page).getByRole('button', { name: 'Reduce to one line' }).click();
-  await page.getByText('Layout of T').waitFor({ state: 'detached' });
+      [title, harness.server.wavUrl('x'), palette],
+    );
+  await put('first', 'sand');
+  await lineShows(page, 'first');
+  await page.locator('#line[data-mp-palette="sand"]').waitFor();
+  await put('second', 'inherit');
+  await lineShows(page, 'second');
+  await page.locator('#line.--inherit:not([data-mp-palette])').waitFor();
+  await put('', 'slate');
+  await lineShows(page, 'No track');
+  await page.locator('#line[data-mp-palette="slate"]').waitFor();
+
+  await page.evaluate(() => (document.querySelector('#line').target = '#other'));
+  await callPlayer(page, 'addTracks', [[track('elsewhere')]], '#other');
+  await lineShows(page, 'elsewhere');
+  await page.evaluate(() => document.querySelector('#other').remove());
+  await lineShows(page, 'No track');
 });
 
 test('takes the colors of the page, and follows them', async t => {
-  const { page } = await open(t, { markup: '<mplay3r-app mini palette="inherit"></mplay3r-app>' });
+  const { page } = await open(t, { markup: `${LINE}<mplay3r-app id="player" palette="inherit"></mplay3r-app>` });
   const setTokens = tokens =>
     page.evaluate(values => {
       for (const [name, value] of Object.entries(values)) document.documentElement.style.setProperty(`--ds-${name}`, value);
     }, tokens);
   await callPlayer(page, 'addTracks', [[track('one')]]);
   await callPlayer(page, 'play');
-  await waitForState(page, s => s.status === 'playing');
+  await lineShows(page, 'one');
 
   await setTokens({ 'color-gray-darkest': 'rgb(1, 2, 3)', 'color-gray-dark': 'rgb(4, 5, 6)', 'font-style-default-family': 'serif' });
-  await line(page).locator('.mp-mini__name').waitFor();
   await hasStyle(page, '.mp-mini__name', 'color', 'rgb(1, 2, 3)');
   await hasStyle(page, '.mp-mini__name', 'fontFamily', 'serif');
-  await hasStyle(page, '.mp-mini__toggle', 'color', 'rgb(4, 5, 6)');
-  for (const selector of ['mplay3r-app', '.mp-app__shell', '.mp-mini']) {
+  await hasStyle(page, '.mp-mini__button >> nth=0', 'color', 'rgb(4, 5, 6)');
+  for (const selector of ['mplay3r-app', '.mp-app__shell', '.mp-transport', '.mp-mini']) {
     assert.deepEqual(
       [
         await style(page, selector, 'backgroundColor'),
@@ -233,7 +191,6 @@ test('takes the colors of the page, and follows them', async t => {
     );
   }
 
-  await callPlayer(page, 'toggleMini');
   await page.locator('.mp-track.--active').waitFor();
   await setTokens({ 'color-gray-darkest': 'rgb(250, 251, 252)', 'color-primary-base': 'rgb(9, 8, 7)' });
   await hasStyle(page, '.mp-transport__title', 'color', 'rgb(250, 251, 252)');
@@ -241,14 +198,14 @@ test('takes the colors of the page, and follows them', async t => {
 
   // Back to a palette of the player.
   await callPlayer(page, 'setPalette', ['sand']);
-  await page.locator('[data-mp-palette="sand"]').waitFor();
+  await page.locator('#player[data-mp-palette="sand"]').waitFor();
   await hasStyle(page, '.mp-transport__title', 'color', 'rgb(28, 25, 23)');
+  await hasStyle(page, '.mp-mini__name', 'color', 'rgb(28, 25, 23)');
 });
 
 test('every control of the whole player fits in a narrow panel', async t => {
-  const { page } = await open(t, { markup: '<mplay3r-app mini palette="inherit"></mplay3r-app>' });
+  const { page } = await open(t, { markup: `${LINE}<mplay3r-app id="player" palette="inherit"></mplay3r-app>` });
   await callPlayer(page, 'addTracks', [[{ ...track(LONG_TITLE), artist: LONG_TITLE, format: 'FLAC' }]]);
-  await callPlayer(page, 'toggleMini');
   await page.locator('.mp-track').waitFor();
   for (const width of [208, 288, 448]) {
     const outside = await page.locator('mplay3r-app').evaluate((el, value) => {
@@ -262,16 +219,18 @@ test('every control of the whole player fits in a narrow panel', async t => {
   }
 });
 
-test('neither the line nor the colors of the page are written in the saved state', async t => {
+test('the colors of the page are not written in the saved state, nor offered with others', async t => {
   const { page } = await open(t, {
     saved: { palette: 'amber', volume: 0.5 },
-    markup: '<mplay3r-app mini palette="inherit"></mplay3r-app>',
+    markup: `${LINE}<mplay3r-app id="player" palette="inherit"></mplay3r-app>`,
   });
   await callPlayer(page, 'setVolume', [0.3]);
   await waitFor(async () => (await savedState(page)).volume === 0.3);
   const saved = await savedState(page);
   assert.equal(saved.palette, 'amber', 'the choice of the user is kept');
-  assert.ok(!('mini' in saved));
+  await callPlayer(page, 'toggleSettings', ['theme']);
+  await page.getByRole('dialog').getByText('Interface').waitFor();
+  assert.equal(await page.getByRole('dialog').getByText('Colors').count(), 0, 'the page chooses the colors');
 
   await callPlayer(page, 'setPalette', ['slate']);
   await callPlayer(page, 'setPalette', ['inherit']);
@@ -308,20 +267,16 @@ test('what the page gives wins over the saved state, as attributes and as proper
   const nothing = await open(t, { saved, markup: '<mplay3r-app></mplay3r-app>' });
   assert.deepEqual(await read(nothing.page), saved);
   assert.equal(await nothing.page.getByRole('button', { name: 'Expand player' }).count(), 1);
-  assert.equal(await nothing.page.locator('.mp-mini__toggle').count(), 0, 'a player its page has not reduced has no new button');
 
   const first = await open(t, { markup: '<mplay3r-app></mplay3r-app>' });
   assert.deepEqual(await read(first.page), wanted);
 });
 
 test('has the texts of the page, and English ones for those left out', async t => {
-  const labels = { play: 'Lire', noTrack: 'Aucun morceau', expand: 'Tout afficher', reduce: 'Réduire' };
-  const script = `document.querySelector('main').append(Object.assign(document.createElement('mplay3r-app'), { mini: true, labels: ${JSON.stringify(labels)} }));`;
-  const { page } = await open(t, { script });
-  await line(page).getByText('Aucun morceau').waitFor();
+  const labels = { play: 'Lire', noTrack: 'Aucun morceau' };
+  const script = `document.querySelector('#line').labels = ${JSON.stringify(labels)};`;
+  const { page } = await open(t, { markup: LINE + PLAYER, script });
+  await lineShows(page, 'Aucun morceau');
   await line(page).getByRole('button', { name: 'Lire' }).waitFor();
   await line(page).getByRole('button', { name: 'Previous track' }).waitFor();
-  await line(page).getByRole('button', { name: 'Tout afficher' }).click();
-  await page.locator('.mp-header').getByRole('button', { name: 'Réduire' }).click();
-  await line(page).waitFor();
 });

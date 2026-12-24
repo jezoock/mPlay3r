@@ -12,7 +12,7 @@
    - Built on `pkg:dot-stash/scss/engine`.
    - Each color scheme (`obsidian`, `slate`, `amber`, `emerald`, `sand`) overrides `--ds-color-*` and `--mp-*` tokens inside `[data-mp-palette='...']` and re-emits `@include ds-tokens(colorset, focus)`.
    - `inherit` has no such scope: the class `--inherit` only gives `--mp-*` a role among the `--ds-color-*` of the page, and flattens the player (`_inherit.scss`). It is not in `PALETTES`, and the saved state keeps the last palette of the player itself.
-   - `scss/themes/minimal/host.scss` is for a page that compiles its own stylesheet: the partials read the engine without configuring it (only `_tokens.scss` does), and the images of the icons are written inside `.mp-app`.
+   - `scss/themes/minimal/host.scss` is for a page that compiles its own stylesheet: the partials read the engine without configuring it (only `_tokens.scss` does), and the images of the icons are written inside `.mp-app` and `.mp-mini`.
    - `dist/css/minimal.css` never touches global `body` / heading tags, so `<mplay3r-app>` embeds cleanly into third-party web apps.
 
 ---
@@ -50,16 +50,11 @@
 
 ---
 
-## Player on one line
+## Line of controls
 
-With `mini`, `<mplay3r-app>` renders `<mp-mini>` in the place of its interface. The engine and the playlist stay in `<mplay3r-app>`, so the sound goes on. `mini` belongs to the page: it is not in the saved state, and the button of the header which brings the line back only exists once the page has set it.
+`<mp-mini target="#my-player">` is outside the player. It holds no state of its own: it reads `getState()`, then follows `mpStateChange` and `mpPaletteChange`, and its buttons call the public methods. It looks for its target again when elements come or go in the page (a `ds-trigger` does it only once), so the player may come later or be replaced. The sound never depends on it.
 
-- **Panels**: the methods which open one leave the line. A panel left open under the line counts as closed: the first call shows it.
-- **Settings window**: it opens over the line, which stays.
-- **Theme with a layout of its own**: the line replaces it. With the whole player, the line stays on top of the layout, which has no button to go back.
-- **Plugin slots**: not mounted, as in `compact`.
-
-What the page asks (`palette`, `showEqualizer`, `showPlaylist`, `compact`) wins over the saved state. These properties have no default value in their declaration: `componentWillLoad` sets it, which is how it knows what the page has given.
+What the page asks of the player (`palette`, `showEqualizer`, `showPlaylist`, `compact`) wins over the saved state. These properties have no default value in their declaration: `componentWillLoad` sets it, which is how it knows what the page has given.
 
 ---
 

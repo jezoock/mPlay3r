@@ -127,7 +127,7 @@ describe('PR #4 UI components (dot-stash + ds-trigger) & minimal theme contracts
     const gzipBytes = gzipSync(css, { level: 9 }).byteLength;
     const rawKb = rawBytes / 1024;
     const gzipKb = gzipBytes / 1024;
-    assert.ok(rawKb < 60, `Expected minimal.css under 60 KB uncompressed, got ${rawKb.toFixed(1)} KB`);
+    assert.ok(rawKb < 61, `Expected minimal.css under 61 KB uncompressed, got ${rawKb.toFixed(1)} KB`);
     assert.ok(gzipKb < 12, `Expected minimal.css under 12 KB gzipped, got ${gzipKb.toFixed(1)} KB`);
   });
 

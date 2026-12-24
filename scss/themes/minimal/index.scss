@@ -17,6 +17,7 @@
 @use './palettes';
 @use './visually-hidden';
 @use './player';
+@use './mini';
 @use './inherit';
 
 @include tokens.ds-keyframes();

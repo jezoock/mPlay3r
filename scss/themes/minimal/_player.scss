@@ -286,32 +286,6 @@
   }
 }
 
-// The player on one line
-.mp-app.--mini {
-  .mp-app__shell {
-    box-shadow: none;
-  }
-
-  // The line has no room for the text of the overlay.
-  &.--dragging .mp-app__shell {
-    outline: 2px dashed var(--ds-color-primary-base);
-    outline-offset: -2px;
-  }
-}
-
-.mp-mini {
-  background-color: var(--mp-bg);
-
-  // Inside the buttons: the line has no room around them.
-  :focus-visible {
-    outline-offset: -2px;
-  }
-
-  &__name.--empty {
-    color: var(--mp-text-muted);
-  }
-}
-
 .mp-status-dot {
   width: 0.5rem;
   height: 0.5rem;

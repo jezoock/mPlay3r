@@ -112,12 +112,12 @@ For completely custom UIs (and Phase 2 full-layout themes), add `headless`:
 ### One Line, with the Colors of Your Application
 
 ```html
-<mplay3r-app mini palette="inherit"></mplay3r-app>
+<header><mp-mini target="#my-player"></mp-mini></header>
+<aside><mplay3r-app id="my-player" palette="inherit"></mplay3r-app></aside>
 ```
 
-- **`mini`** reduces the player to one line, from 200 px wide: previous, play, next, the name of the track, and a button which shows the whole player in the same place. `toggleMini()` does it too, and `mpMiniChange` (`{ mini }`) tells the page. Opening a panel leaves the line. It belongs to the page and is never saved.
-- **`palette="inherit"`** takes the colors, fonts and radii of the dot-stash tokens of the page (`--ds-color-*`…). They may change at any time, for a dark mode for example. The Settings window then offers no color.
-- **`labels`** (property) gives the texts of the line, in English by default: `player.labels = { play: 'Lire', noTrack: 'Aucun morceau' }`. The names are `player`, `previous`, `play`, `pause`, `next`, `noTrack`, `expand` and `reduce`. The whole player stays in English.
+- **`<mp-mini>`** controls a player from anywhere in the page, on one line from 200 px wide: previous, play, next and the name of the track. The player may be hidden, come later or be replaced, and goes on without the line. The `labels` property gives its texts, in English by default: `line.labels = { play: 'Lire', noTrack: 'Aucun morceau' }`. The names are `player` (the group of buttons), `previous`, `play`, `pause`, `next` and `noTrack`.
+- **`palette="inherit"`** takes the colors, fonts and radii of the dot-stash tokens of the page (`--ds-color-*`…). They may change at any time, for a dark mode for example. The Settings window then offers no color. A line has the palette of its player.
 
 `palette`, `showEqualizer`, `showPlaylist` and `compact` win over the saved state when the page sets them, as attributes or as properties, before the player loads.
 

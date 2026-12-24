@@ -1,0 +1,48 @@
+@use 'pkg:dot-stash/scss/engine' as *;
+
+// The line which controls a player, anywhere in the page (`mp-mini`): its palette is that of the player.
+.mp-mini {
+  box-sizing: border-box;
+  border: 1px solid var(--mp-border);
+  border-radius: ds-radius(sm);
+  background-color: var(--mp-bg);
+  color: var(--mp-text);
+  font-family: ds-font-family(page);
+  font-size: ds-token(font-size, 100);
+  line-height: 1.4;
+
+  &.--inherit {
+    border: 0;
+    background: none;
+  }
+
+  &__button {
+    border: 0;
+    border-radius: ds-radius(sm);
+    background: none;
+    color: var(--mp-text-muted);
+    font-size: 1rem;
+    cursor: pointer;
+
+    &:hover:enabled {
+      background-color: var(--mp-surface-alt);
+      color: var(--mp-text);
+    }
+
+    // Inside: the line has no room around its buttons.
+    &:focus-visible {
+      @include ds-focus-ring();
+
+      outline-offset: -2px;
+    }
+
+    &:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+  }
+
+  &__name.--empty {
+    color: var(--mp-text-muted);
+  }
+}

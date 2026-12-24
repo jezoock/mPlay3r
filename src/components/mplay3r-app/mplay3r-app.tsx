@@ -14,14 +14,12 @@ import {
   PLAYLIST_FILE_ACCEPT,
   PlaylistStore,
   resolveTracksInput,
-  savePersistedState,
   serializeM3u,
 } from '../../core';
 import type {
   DesktopAppInfo,
   EqualizerState,
   PaletteId,
-  PersistedState,
   PlatformBridge,
   PlaybackStatus,
   PlayerSnapshot,
@@ -52,13 +50,12 @@ import {
   updateMediaSessionMetadata,
   updateMediaSessionState,
 } from './media-session';
+import { createPersistence } from './player-persistence';
 import { createPluginMounts } from './plugin-mounts';
 import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
 
-/** Delay that groups settings changes into one write. */
-const PERSIST_DELAY_MS = 200;
 /** Attributes of the markup that take precedence over the saved state. */
 const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
 
@@ -161,7 +158,11 @@ export class MPlay3rApp {
   private folderInputEl?: HTMLInputElement;
   private playlistInputEl?: HTMLInputElement;
   private toasterEl?: ToasterRef;
-  private persistTimer?: ReturnType<typeof setTimeout>;
+  // A released player has an empty playlist, which must not replace the saved one.
+  private persistence = createPersistence(
+    () => this.persist && !this.released,
+    () => this.createSnapshot(),
+  );
   private stopFollowingSize?: () => void;
   private dragDepth = 0;
   // Not states: a render of the root goes through every row of the playlist, too much for each `timeupdate`.
@@ -176,8 +177,6 @@ export class MPlay3rApp {
   private markupSettings: string[] = [];
   private released = false;
   private rendered = false;
-  private restoring = false;
-  private persistRequested = false;
   private pendingNotice?: [message: string, variant: '' | 'success' | 'warning' | 'error'];
 
   @Watch('palette')
@@ -188,7 +187,7 @@ export class MPlay3rApp {
     }
     this.mpPaletteChange.emit({ palette: next });
     this.pluginHost?.emitPlayerEvent('paletteChange', { palette: next });
-    this.schedulePersist();
+    this.persistence.schedule();
   }
 
   @Watch('tracks')
@@ -293,7 +292,7 @@ export class MPlay3rApp {
   async setVolume(volume: number): Promise<void> {
     this.volume = this.engine.setVolume(Number(volume));
     this.muted = this.engine.isMuted();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -305,14 +304,14 @@ export class MPlay3rApp {
   @Method()
   async toggleMute(): Promise<void> {
     this.muted = this.engine.toggleMute();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async setBalance(balance: number): Promise<void> {
     this.balance = this.engine.setBalance(Number(balance));
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -320,35 +319,35 @@ export class MPlay3rApp {
   @Method()
   async setPlaybackRate(rate: number): Promise<void> {
     this.playbackRate = this.engine.setPlaybackRate(Number(rate));
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async toggleShuffle(): Promise<void> {
     this.shuffle = this.playlist.toggleShuffle();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async cycleRepeat(): Promise<void> {
     this.repeat = this.playlist.cycleRepeat();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async setRepeat(mode: RepeatMode): Promise<void> {
     this.repeat = this.playlist.setRepeat(mode);
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async toggleTimeDisplay(): Promise<void> {
     this.showRemaining = !this.showRemaining;
-    this.schedulePersist();
+    this.persistence.schedule();
   }
 
   @Method()
@@ -373,7 +372,7 @@ export class MPlay3rApp {
       return [];
     }
     this.syncPlaylistView();
-    this.schedulePersist();
+    this.persistence.schedule();
     if (wasEmpty) {
       const first = this.playlist.getCurrentTrack();
       if (first) {
@@ -542,7 +541,7 @@ export class MPlay3rApp {
       return;
     }
     this.syncPlaylistView();
-    this.schedulePersist();
+    this.persistence.schedule();
 
     if (wasCurrent) {
       this.emitTrackChange(nextTrack, this.currentIndex);
@@ -563,7 +562,7 @@ export class MPlay3rApp {
   async reorderTracks(ids: string[]): Promise<void> {
     if (this.playlist.reorderByIds(ids)) {
       this.syncPlaylistView();
-      this.schedulePersist();
+      this.persistence.schedule();
     }
   }
 
@@ -576,7 +575,7 @@ export class MPlay3rApp {
     this.filterQuery = '';
     this.syncPlaylistView();
     this.emitTrackChange(null, -1);
-    this.schedulePersist();
+    this.persistence.schedule();
   }
 
   @Method()
@@ -588,7 +587,7 @@ export class MPlay3rApp {
   async setEqualizerEnabled(enabled: boolean): Promise<void> {
     this.equalizer = this.engine.setEqualizerEnabled(enabled);
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -596,7 +595,7 @@ export class MPlay3rApp {
   async setEqBand(index: number, gain: number): Promise<void> {
     this.equalizer = this.engine.setEqBand(Number(index), Number(gain));
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -604,7 +603,7 @@ export class MPlay3rApp {
   async setPreamp(gain: number): Promise<void> {
     this.equalizer = this.engine.setPreamp(Number(gain));
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -612,7 +611,7 @@ export class MPlay3rApp {
   async applyEqPreset(presetId: string): Promise<void> {
     this.equalizer = this.engine.applyEqPreset(presetId);
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -620,7 +619,7 @@ export class MPlay3rApp {
   async resetEqualizer(): Promise<void> {
     this.equalizer = this.engine.resetEqualizer();
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -630,7 +629,7 @@ export class MPlay3rApp {
     if (this.showEqualizer && this.compact) {
       this.compact = false;
     }
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -640,14 +639,14 @@ export class MPlay3rApp {
     if (this.showPlaylist && this.compact) {
       this.compact = false;
     }
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async toggleCompact(): Promise<void> {
     this.compact = !this.compact;
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -779,7 +778,7 @@ export class MPlay3rApp {
   @Method()
   async closeWindow(): Promise<void> {
     // The webview may be gone before the delayed write.
-    await this.flushPersist();
+    await this.persistence.flush();
     await this.getPlatform()?.closeWindow?.();
   }
 
@@ -803,7 +802,7 @@ export class MPlay3rApp {
 
   @Listen('pagehide', { target: 'window' })
   handlePageHide() {
-    void this.flushPersist();
+    void this.persistence.flush();
   }
 
   private handleHostMouseDown = (event: MouseEvent) => {
@@ -878,16 +877,12 @@ export class MPlay3rApp {
 
     if (this.persist) {
       // Nothing is written until the saved playlist is back, so that it is not overwritten.
-      this.restoring = true;
-      this.persistRequested = false;
+      this.persistence.hold();
       await this.restorePersistedState(session);
       if (session !== this.session) {
         return;
       }
-      this.restoring = false;
-      if (this.persistRequested) {
-        this.schedulePersist();
-      }
+      this.persistence.resume();
     }
 
     const bridge = this.getPlatform();
@@ -1000,10 +995,11 @@ export class MPlay3rApp {
     if (this.released) {
       return;
     }
-    void this.flushPersist();
+    void this.persistence.flush();
     this.released = true;
     this.session += 1;
-    this.restoring = false;
+    // Ends a restoration under way. Nothing is written: the player is released.
+    this.persistence.resume();
     this.pendingNotice = undefined;
     releaseMediaSession(this);
     this.stopFollowingSize?.();
@@ -1174,58 +1170,6 @@ export class MPlay3rApp {
 
   private getPlatform(): PlatformBridge | undefined {
     return this.platform ?? getDefaultPlatformBridge();
-  }
-
-  private schedulePersist(): void {
-    // A released player has an empty playlist, which must not replace the saved one.
-    if (!this.persist || this.released) {
-      return;
-    }
-    if (this.restoring) {
-      this.persistRequested = true;
-      return;
-    }
-    clearTimeout(this.persistTimer);
-    this.persistTimer = setTimeout(() => void this.flushPersist(), PERSIST_DELAY_MS);
-  }
-
-  /** Writes the state now if a write is pending. The adapter is called before this method returns. */
-  private flushPersist(): Promise<void> {
-    if (this.persistTimer === undefined) {
-      return Promise.resolve();
-    }
-    clearTimeout(this.persistTimer);
-    this.persistTimer = undefined;
-    const savedTracks: TrackInput[] = this.playlist
-      .getTracks()
-      .filter(track => !track.isObjectUrl)
-      .map(track => ({
-        id: track.id,
-        src: track.src,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration: track.duration,
-        format: track.format,
-        filePath: track.filePath,
-      }));
-
-    const state: PersistedState = {
-      volume: this.volume,
-      muted: this.muted,
-      balance: this.balance,
-      playbackRate: this.playbackRate,
-      shuffle: this.shuffle,
-      repeat: this.repeat,
-      showRemaining: this.showRemaining,
-      palette: this.palette,
-      showEqualizer: this.showEqualizer,
-      showPlaylist: this.showPlaylist,
-      compact: this.compact,
-      equalizer: this.equalizer,
-      savedTracks,
-    };
-    return savePersistedState(state);
   }
 
   private syncPlaylistView(): void {

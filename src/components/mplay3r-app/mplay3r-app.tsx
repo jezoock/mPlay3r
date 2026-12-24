@@ -43,6 +43,7 @@ import type {
   TrackMetadataPatch,
 } from '../../plugins/types';
 import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
+import { runShortcut } from './keyboard';
 import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
@@ -790,83 +791,7 @@ export class MPlay3rApp {
 
   @Listen('keydown', { target: 'window' })
   handleKeyDown(event: KeyboardEvent) {
-    // `defaultPrevented`: already used by a control (sortable list, trigger…), another player or the page.
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
-      return;
-    }
-    const target = event.target as HTMLElement | null;
-    if (target && (target.matches('input, textarea, select, [contenteditable="true"]') || target.closest('ds-select'))) {
-      return;
-    }
-    if (target && !this.host.contains(target)) {
-      // Global shortcuts leave the other players alone, and the player in use goes first.
-      const owner = livePlayers[livePlayers.length - 1];
-      if (!this.globalShortcuts || target.closest('mplay3r-app') || (owner !== this && owner?.globalShortcuts)) {
-        return;
-      }
-    }
-
-    const key = event.key.toLowerCase();
-    // Classic Winamp keyboard bindings: Z=Prev, X=Play, C=Pause, V=Stop, B=Next, S=Shuffle, R=Repeat, M=Mute.
-    switch (key) {
-      case ' ':
-        if (target?.matches('button, [role="button"], [role="switch"], [role="listitem"]')) {
-          return;
-        }
-        event.preventDefault();
-        void this.togglePlay();
-        break;
-      case 'z':
-        event.preventDefault();
-        void this.previous();
-        break;
-      case 'x':
-        event.preventDefault();
-        void this.play();
-        break;
-      case 'c':
-        event.preventDefault();
-        void this.togglePlay();
-        break;
-      case 'v':
-        event.preventDefault();
-        void this.stop();
-        break;
-      case 'b':
-        event.preventDefault();
-        void this.next();
-        break;
-      case 's':
-        event.preventDefault();
-        void this.toggleShuffle();
-        break;
-      case 'r':
-        event.preventDefault();
-        void this.cycleRepeat();
-        break;
-      case 'm':
-        event.preventDefault();
-        void this.toggleMute();
-        break;
-      case 'arrowleft':
-        event.preventDefault();
-        void this.seekRelative(-5);
-        break;
-      case 'arrowright':
-        event.preventDefault();
-        void this.seekRelative(5);
-        break;
-      case 'arrowup':
-        event.preventDefault();
-        void this.adjustVolume(0.05);
-        break;
-      case 'arrowdown':
-        event.preventDefault();
-        void this.adjustVolume(-0.05);
-        break;
-      default:
-        break;
-    }
+    runShortcut(event, this, livePlayers[livePlayers.length - 1]);
   }
 
   @Listen('pagehide', { target: 'window' })

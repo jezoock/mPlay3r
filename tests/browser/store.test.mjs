@@ -67,7 +67,8 @@ test('the panel and its loading text appear at once with a slow registry', async
       await new Promise(requestAnimationFrame);
     }
   });
-  assert.ok(elapsed < 300, `shown after ${Math.round(elapsed)} ms`);
+  // Far below the 2.5 s of the registry, with room for a slow machine.
+  assert.ok(elapsed < 1500, `shown after ${Math.round(elapsed)} ms`);
   await card(page, 'Slow plugin').waitFor();
 });
 

@@ -4,9 +4,6 @@ import {
   AudioEngine,
   DEFAULT_EQUALIZER_STATE,
   DEFAULT_PALETTE,
-  extractLocalFileMetadata,
-  isAudioFilename,
-  isPlaylistFilename,
   isValidPalette,
   loadPersistedState,
   PALETTES,
@@ -14,15 +11,12 @@ import {
   PLAYLIST_FILE_ACCEPT,
   PlaylistStore,
   resolveTracksInput,
-  savePersistedState,
   serializeM3u,
 } from '../../core';
 import type {
   DesktopAppInfo,
-  DesktopAudioFile,
   EqualizerState,
   PaletteId,
-  PersistedState,
   PlatformBridge,
   PlaybackStatus,
   PlayerSnapshot,
@@ -43,105 +37,28 @@ import type {
   RegisteredPluginTheme,
   TrackMetadataPatch,
 } from '../../plugins/types';
+import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
+import { runShortcut } from './keyboard';
+import { readLocalFile } from './local-files';
+import {
+  claimMediaSession,
+  getMediaSessionOwner,
+  joinMediaSession,
+  releaseMediaSession,
+  updateMediaSessionMetadata,
+  updateMediaSessionState,
+} from './media-session';
+import { createPersistence } from './player-persistence';
+import { createPluginMounts } from './plugin-mounts';
+import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
 
-/** Delay that groups settings changes into one write. */
-const PERSIST_DELAY_MS = 200;
 /** Attributes of the markup that take precedence over the saved state. */
 const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
-/** Playlist entries that are addresses, not file paths. */
-const URL_ENTRY = /^((https?|blob|data|file|mplay3r):|[a-z][a-z0-9+.-]+:\/\/)/i;
-
-/** The players of the page. MediaSession is shared: the last one of the list owns it. */
-const livePlayers: MPlay3rApp[] = [];
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/**
- * Authorizes native paths and tells which file each one leads to; missing files have no entry.
- * The answers carry canonical paths and leave missing files out: only an identical path, or a path asked
- * alone, pairs an answer with its request.
- */
-async function resolveNativePaths(bridge: PlatformBridge, paths: string[]): Promise<Map<string, DesktopAudioFile>> {
-  const found = new Map<string, DesktopAudioFile>();
-  const answers = (await bridge.resolveAudioPaths(paths)) ?? [];
-  const byPath = new Map(answers.map(file => [file.path, file]));
-  const others = new Set<string>();
-  let paired = 0;
-  for (const path of paths) {
-    const file = byPath.get(path);
-    if (file) {
-      found.set(path, file);
-      paired += 1;
-    } else {
-      others.add(path);
-    }
-  }
-  // Without an answer left over, the other paths lead nowhere.
-  const queue = answers.length > paired ? Array.from(others) : [];
-  for (let start = 0; start < queue.length; start += 16) {
-    await Promise.all(
-      queue.slice(start, start + 16).map(async path => {
-        const [file] = (await bridge.resolveAudioPaths([path])) ?? [];
-        if (file) {
-          found.set(path, file);
-        }
-      }),
-    );
-  }
-  return found;
-}
-
-/** A playlist location as a native path; a relative one starts from `dir`, the folder of the playlist. */
-function toNativePath(entry: string, dir: string): string {
-  // Drive or share of a Windows folder.
-  const root = /^([a-z]:|\\\\[^\\]+\\[^\\]+)/i.exec(dir)?.[0];
-  // Already absolute on POSIX, or written for Windows and read elsewhere: kept as it is.
-  if (!root && /^(\/|\\\\|[a-z]:)/i.test(entry)) {
-    return entry;
-  }
-  const separator = root ? '\\' : '/';
-  const path = entry.replace(root ? /\//g : /\\/g, separator).replace(/^(\.[\\/]+)+/, '');
-  if (root ? /^([a-z]:|\\\\)/i.test(path) : path.startsWith('/')) {
-    return path;
-  }
-  if (path.startsWith('\\')) {
-    return root + path;
-  }
-  return /[\\/]$/.test(dir) ? dir + path : dir + separator + path;
-}
-
-/**
- * Makes the files of an imported desktop playlist playable, keeping the order, titles and durations.
- * `missing` counts the files that were not found: their entries stay, with the path they point to.
- */
-async function locatePlaylistTracks(bridge: PlatformBridge, entries: TrackInput[], dir: string) {
-  const paths = entries.map(entry => {
-    if (entry.filePath) {
-      return dir ? toNativePath(entry.filePath, dir) : entry.filePath;
-    }
-    return dir && !URL_ENTRY.test(entry.src) ? toNativePath(entry.src, dir) : undefined;
-  });
-  const files = await resolveNativePaths(
-    bridge,
-    paths.filter((path): path is string => Boolean(path)),
-  );
-  let missing = 0;
-  const tracks = entries.map((entry, index) => {
-    const path = paths[index];
-    if (!path) {
-      return entry;
-    }
-    const file = files.get(path);
-    if (!file) {
-      missing += 1;
-    }
-    return { ...entry, src: file?.url ?? path, filePath: file?.path ?? path };
-  });
-  return { tracks, missing };
-}
 
 interface ToasterRef extends HTMLElement {
   messages?: string | string[];
@@ -229,19 +146,22 @@ export class MPlay3rApp {
 
   private playerId = '';
   private engine!: AudioEngine;
-  private playlist!: PlaylistStore;
+  /** Not private: read by `media-session.ts`. */
+  playlist!: PlaylistStore;
   private pluginHost!: PluginHost;
   private unsubscribePluginHost?: PluginDisposer;
-  private mountedSlots = new Map<string, { el: HTMLElement; cleanup?: PluginDisposer }>();
-  private mountedThemeRoot?: { id: string; el: HTMLElement; cleanup?: PluginDisposer };
+  private slotMounts = createPluginMounts();
+  private themeMounts = createPluginMounts();
   private fileInputEl?: HTMLInputElement;
   private folderInputEl?: HTMLInputElement;
   private playlistInputEl?: HTMLInputElement;
   private toasterEl?: ToasterRef;
-  private persistTimer?: ReturnType<typeof setTimeout>;
-  private windowResizeObserver?: ResizeObserver;
-  private resizeRafId?: number;
-  private lastWindowSize = '';
+  // A released player has an empty playlist, which must not replace the saved one.
+  private persistence = createPersistence(
+    () => this.persist && !this.released,
+    () => this.createSnapshot(),
+  );
+  private stopFollowingSize?: () => void;
   private dragDepth = 0;
   // Not states: a render of the root goes through every row of the playlist, too much for each `timeupdate`.
   // `showTime` hands them to the transport.
@@ -255,8 +175,6 @@ export class MPlay3rApp {
   private markupSettings: string[] = [];
   private released = false;
   private rendered = false;
-  private restoring = false;
-  private persistRequested = false;
   private pendingNotice?: [message: string, variant: '' | 'success' | 'warning' | 'error'];
 
   @Watch('palette')
@@ -267,7 +185,7 @@ export class MPlay3rApp {
     }
     this.mpPaletteChange.emit({ palette: next });
     this.pluginHost?.emitPlayerEvent('paletteChange', { palette: next });
-    this.schedulePersist();
+    this.persistence.schedule();
   }
 
   @Watch('tracks')
@@ -323,7 +241,7 @@ export class MPlay3rApp {
       return;
     }
     await this.engine.play(active.src);
-    this.updateMediaSessionMetadata(active);
+    updateMediaSessionMetadata(this, active);
   }
 
   @Method()
@@ -372,7 +290,7 @@ export class MPlay3rApp {
   async setVolume(volume: number): Promise<void> {
     this.volume = this.engine.setVolume(Number(volume));
     this.muted = this.engine.isMuted();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -384,14 +302,14 @@ export class MPlay3rApp {
   @Method()
   async toggleMute(): Promise<void> {
     this.muted = this.engine.toggleMute();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async setBalance(balance: number): Promise<void> {
     this.balance = this.engine.setBalance(Number(balance));
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -399,35 +317,35 @@ export class MPlay3rApp {
   @Method()
   async setPlaybackRate(rate: number): Promise<void> {
     this.playbackRate = this.engine.setPlaybackRate(Number(rate));
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async toggleShuffle(): Promise<void> {
     this.shuffle = this.playlist.toggleShuffle();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async cycleRepeat(): Promise<void> {
     this.repeat = this.playlist.cycleRepeat();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async setRepeat(mode: RepeatMode): Promise<void> {
     this.repeat = this.playlist.setRepeat(mode);
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async toggleTimeDisplay(): Promise<void> {
     this.showRemaining = !this.showRemaining;
-    this.schedulePersist();
+    this.persistence.schedule();
   }
 
   @Method()
@@ -441,7 +359,7 @@ export class MPlay3rApp {
     this.currentTime = 0;
     this.duration = track.duration ?? 0;
     await this.engine.play(track.src);
-    this.updateMediaSessionMetadata(track);
+    updateMediaSessionMetadata(this, track);
   }
 
   @Method()
@@ -452,14 +370,14 @@ export class MPlay3rApp {
       return [];
     }
     this.syncPlaylistView();
-    this.schedulePersist();
+    this.persistence.schedule();
     if (wasEmpty) {
       const first = this.playlist.getCurrentTrack();
       if (first) {
         this.emitTrackChange(first, 0);
         if (autoplayIfEmpty) {
           await this.engine.play(first.src);
-          this.updateMediaSessionMetadata(first);
+          updateMediaSessionMetadata(this, first);
         } else {
           this.engine.loadSource(first.src);
         }
@@ -476,37 +394,12 @@ export class MPlay3rApp {
     }
     const session = this.session;
 
-    const readInputs = async (file: File): Promise<TrackInput[]> => {
-      // `#` and `?` are part of a file name: they must not hide its extension.
-      const name = file.name.replace(/[#?]/g, '_');
-      if (isPlaylistFilename(name)) {
-        return parsePlaylistContent(await file.text(), name);
-      }
-      if (!isAudioFilename(name) && !file.type.startsWith('audio/')) {
-        return [];
-      }
-      // Fails for a file deleted or forbidden since it was chosen; the tag reader would not say so.
-      await file.slice(0, 1).arrayBuffer();
-      const meta = await extractLocalFileMetadata(file);
-      return [
-        {
-          src: URL.createObjectURL(file),
-          title: meta.title,
-          artist: meta.artist,
-          album: meta.album,
-          format: meta.format,
-          fileName: file.name,
-          isObjectUrl: true,
-        },
-      ];
-    };
-
     // Files are read a few at a time, in order; an unreadable one is skipped and reported.
     const batchSize = 6;
     const audioInputs: TrackInput[] = [];
     let unreadable = 0;
     for (let start = 0; start < files.length; start += batchSize) {
-      const results = await Promise.allSettled(files.slice(start, start + batchSize).map(readInputs));
+      const results = await Promise.allSettled(files.slice(start, start + batchSize).map(readLocalFile));
       for (const result of results) {
         if (result.status === 'fulfilled') {
           audioInputs.push(...result.value);
@@ -621,7 +514,7 @@ export class MPlay3rApp {
       return;
     }
     this.syncPlaylistView();
-    this.schedulePersist();
+    this.persistence.schedule();
 
     if (wasCurrent) {
       this.emitTrackChange(nextTrack, this.currentIndex);
@@ -631,7 +524,7 @@ export class MPlay3rApp {
         this.showTime();
       } else if (wasPlaying) {
         await this.engine.play(nextTrack.src);
-        this.updateMediaSessionMetadata(nextTrack);
+        updateMediaSessionMetadata(this, nextTrack);
       } else {
         this.engine.loadSource(nextTrack.src);
       }
@@ -642,7 +535,7 @@ export class MPlay3rApp {
   async reorderTracks(ids: string[]): Promise<void> {
     if (this.playlist.reorderByIds(ids)) {
       this.syncPlaylistView();
-      this.schedulePersist();
+      this.persistence.schedule();
     }
   }
 
@@ -655,7 +548,7 @@ export class MPlay3rApp {
     this.filterQuery = '';
     this.syncPlaylistView();
     this.emitTrackChange(null, -1);
-    this.schedulePersist();
+    this.persistence.schedule();
   }
 
   @Method()
@@ -667,7 +560,7 @@ export class MPlay3rApp {
   async setEqualizerEnabled(enabled: boolean): Promise<void> {
     this.equalizer = this.engine.setEqualizerEnabled(enabled);
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -675,7 +568,7 @@ export class MPlay3rApp {
   async setEqBand(index: number, gain: number): Promise<void> {
     this.equalizer = this.engine.setEqBand(Number(index), Number(gain));
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -683,7 +576,7 @@ export class MPlay3rApp {
   async setPreamp(gain: number): Promise<void> {
     this.equalizer = this.engine.setPreamp(Number(gain));
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -691,7 +584,7 @@ export class MPlay3rApp {
   async applyEqPreset(presetId: string): Promise<void> {
     this.equalizer = this.engine.applyEqPreset(presetId);
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -699,7 +592,7 @@ export class MPlay3rApp {
   async resetEqualizer(): Promise<void> {
     this.equalizer = this.engine.resetEqualizer();
     this.emitEqChange();
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -709,7 +602,7 @@ export class MPlay3rApp {
     if (this.showEqualizer && this.compact) {
       this.compact = false;
     }
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -719,14 +612,14 @@ export class MPlay3rApp {
     if (this.showPlaylist && this.compact) {
       this.compact = false;
     }
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
   @Method()
   async toggleCompact(): Promise<void> {
     this.compact = !this.compact;
-    this.schedulePersist();
+    this.persistence.schedule();
     this.emitState();
   }
 
@@ -836,7 +729,7 @@ export class MPlay3rApp {
     this.syncPlaylistView();
     const current = this.playlist.getCurrentTrack();
     if (current && current.id === trackId) {
-      this.updateMediaSessionMetadata(current);
+      updateMediaSessionMetadata(this, current);
       this.emitTrackChange(current, this.currentIndex);
     }
     return true;
@@ -858,7 +751,7 @@ export class MPlay3rApp {
   @Method()
   async closeWindow(): Promise<void> {
     // The webview may be gone before the delayed write.
-    await this.flushPersist();
+    await this.persistence.flush();
     await this.getPlatform()?.closeWindow?.();
   }
 
@@ -877,88 +770,12 @@ export class MPlay3rApp {
 
   @Listen('keydown', { target: 'window' })
   handleKeyDown(event: KeyboardEvent) {
-    // `defaultPrevented`: already used by a control (sortable list, trigger…), another player or the page.
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
-      return;
-    }
-    const target = event.target as HTMLElement | null;
-    if (target && (target.matches('input, textarea, select, [contenteditable="true"]') || target.closest('ds-select'))) {
-      return;
-    }
-    if (target && !this.host.contains(target)) {
-      // Global shortcuts leave the other players alone, and the player in use goes first.
-      const owner = livePlayers[livePlayers.length - 1];
-      if (!this.globalShortcuts || target.closest('mplay3r-app') || (owner !== this && owner?.globalShortcuts)) {
-        return;
-      }
-    }
-
-    const key = event.key.toLowerCase();
-    // Classic Winamp keyboard bindings: Z=Prev, X=Play, C=Pause, V=Stop, B=Next, S=Shuffle, R=Repeat, M=Mute.
-    switch (key) {
-      case ' ':
-        if (target?.matches('button, [role="button"], [role="switch"], [role="listitem"]')) {
-          return;
-        }
-        event.preventDefault();
-        void this.togglePlay();
-        break;
-      case 'z':
-        event.preventDefault();
-        void this.previous();
-        break;
-      case 'x':
-        event.preventDefault();
-        void this.play();
-        break;
-      case 'c':
-        event.preventDefault();
-        void this.togglePlay();
-        break;
-      case 'v':
-        event.preventDefault();
-        void this.stop();
-        break;
-      case 'b':
-        event.preventDefault();
-        void this.next();
-        break;
-      case 's':
-        event.preventDefault();
-        void this.toggleShuffle();
-        break;
-      case 'r':
-        event.preventDefault();
-        void this.cycleRepeat();
-        break;
-      case 'm':
-        event.preventDefault();
-        void this.toggleMute();
-        break;
-      case 'arrowleft':
-        event.preventDefault();
-        void this.seekRelative(-5);
-        break;
-      case 'arrowright':
-        event.preventDefault();
-        void this.seekRelative(5);
-        break;
-      case 'arrowup':
-        event.preventDefault();
-        void this.adjustVolume(0.05);
-        break;
-      case 'arrowdown':
-        event.preventDefault();
-        void this.adjustVolume(-0.05);
-        break;
-      default:
-        break;
-    }
+    runShortcut(event, this, getMediaSessionOwner());
   }
 
   @Listen('pagehide', { target: 'window' })
   handlePageHide() {
-    void this.flushPersist();
+    void this.persistence.flush();
   }
 
   private handleHostMouseDown = (event: MouseEvent) => {
@@ -1033,16 +850,12 @@ export class MPlay3rApp {
 
     if (this.persist) {
       // Nothing is written until the saved playlist is back, so that it is not overwritten.
-      this.restoring = true;
-      this.persistRequested = false;
+      this.persistence.hold();
       await this.restorePersistedState(session);
       if (session !== this.session) {
         return;
       }
-      this.restoring = false;
-      if (this.persistRequested) {
-        this.schedulePersist();
-      }
+      this.persistence.resume();
     }
 
     const bridge = this.getPlatform();
@@ -1053,7 +866,7 @@ export class MPlay3rApp {
       await this.loadTracksProp(this.tracks);
     }
     if (session === this.session) {
-      this.joinMediaSession();
+      joinMediaSession(this);
       this.observeWindowSize();
       if (this.rendered) {
         void this.pluginHost.restore();
@@ -1070,9 +883,9 @@ export class MPlay3rApp {
           this.errorMessage = '';
         }
         if (status === 'playing') {
-          this.claimMediaSession();
+          claimMediaSession(this);
         } else {
-          this.updateMediaSessionState();
+          updateMediaSessionState(this);
         }
         this.emitState();
       },
@@ -1155,19 +968,17 @@ export class MPlay3rApp {
     if (this.released) {
       return;
     }
-    void this.flushPersist();
+    void this.persistence.flush();
     this.released = true;
     this.session += 1;
-    this.restoring = false;
+    // Ends a restoration under way. Nothing is written: the player is released.
+    this.persistence.resume();
     this.pendingNotice = undefined;
-    this.releaseMediaSession();
-    if (this.resizeRafId !== undefined) {
-      cancelAnimationFrame(this.resizeRafId);
-    }
-    this.windowResizeObserver?.disconnect();
-    this.windowResizeObserver = undefined;
-    this.lastWindowSize = '';
-    this.teardownAllSlots();
+    releaseMediaSession(this);
+    this.stopFollowingSize?.();
+    this.stopFollowingSize = undefined;
+    this.slotMounts.clear();
+    this.themeMounts.clear();
     this.unsubscribePluginHost?.();
     void this.pluginHost?.destroy();
     this.engine?.destroy();
@@ -1190,34 +1001,9 @@ export class MPlay3rApp {
 
   private observeWindowSize(): void {
     const bridge = this.getPlatform();
-    if (
-      !this.rendered ||
-      this.released ||
-      this.windowResizeObserver ||
-      !this.desktopInfo.isDesktop ||
-      !bridge?.resizeWindowToContent ||
-      typeof ResizeObserver === 'undefined'
-    ) {
-      return;
+    if (this.rendered && !this.released && !this.stopFollowingSize && this.desktopInfo.isDesktop && bridge?.resizeWindowToContent) {
+      this.stopFollowingSize = followContentSize(this.host, bridge);
     }
-    const syncSize = () => {
-      if (this.resizeRafId !== undefined) {
-        cancelAnimationFrame(this.resizeRafId);
-      }
-      this.resizeRafId = requestAnimationFrame(() => {
-        const rect = this.host.getBoundingClientRect();
-        const width = Math.ceil(rect.width);
-        const height = Math.ceil(rect.height);
-        const key = `${width}x${height}`;
-        if (width > 0 && height > 0 && key !== this.lastWindowSize) {
-          this.lastWindowSize = key;
-          void bridge.resizeWindowToContent?.(width, height);
-        }
-      });
-    };
-    this.windowResizeObserver = new ResizeObserver(syncSize);
-    this.windowResizeObserver.observe(this.host);
-    syncSize();
   }
 
   /** Runs a native dialog. A failure is shown to the user; it, or a removal meanwhile, gives `undefined`. */
@@ -1251,7 +1037,7 @@ export class MPlay3rApp {
       this.currentTime = 0;
       this.duration = result.track.duration ?? 0;
       await this.engine.play(result.track.src);
-      this.updateMediaSessionMetadata(result.track);
+      updateMediaSessionMetadata(this, result.track);
       return;
     }
     if (result.action === 'stop') {
@@ -1327,19 +1113,15 @@ export class MPlay3rApp {
   }
 
   private async restoreDesktopTracks(session: number, bridge: PlatformBridge, savedTracks: TrackInput[]): Promise<void> {
-    const paths = savedTracks.map(t => t.filePath).filter((p): p is string => Boolean(p));
     let restored = savedTracks;
     let notice = '';
     try {
-      const files = await resolveNativePaths(bridge, paths);
-      restored = savedTracks.flatMap(track => {
-        if (!track.filePath) {
-          return [track];
-        }
-        const file = files.get(track.filePath);
-        return file ? [{ ...track, src: file.url, filePath: file.path }] : [];
-      });
-      const missing = savedTracks.length - restored.length;
+      const files = await resolveNativePaths(
+        bridge,
+        savedTracks.map(track => track.filePath),
+      );
+      const { tracks, missing } = relinkSavedTracks(savedTracks, files);
+      restored = tracks;
       if (missing) {
         notice = `${plural(missing, 'saved track')} ${missing === 1 ? 'was' : 'were'} not found.`;
       }
@@ -1361,58 +1143,6 @@ export class MPlay3rApp {
 
   private getPlatform(): PlatformBridge | undefined {
     return this.platform ?? getDefaultPlatformBridge();
-  }
-
-  private schedulePersist(): void {
-    // A released player has an empty playlist, which must not replace the saved one.
-    if (!this.persist || this.released) {
-      return;
-    }
-    if (this.restoring) {
-      this.persistRequested = true;
-      return;
-    }
-    clearTimeout(this.persistTimer);
-    this.persistTimer = setTimeout(() => void this.flushPersist(), PERSIST_DELAY_MS);
-  }
-
-  /** Writes the state now if a write is pending. The adapter is called before this method returns. */
-  private flushPersist(): Promise<void> {
-    if (this.persistTimer === undefined) {
-      return Promise.resolve();
-    }
-    clearTimeout(this.persistTimer);
-    this.persistTimer = undefined;
-    const savedTracks: TrackInput[] = this.playlist
-      .getTracks()
-      .filter(track => !track.isObjectUrl)
-      .map(track => ({
-        id: track.id,
-        src: track.src,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration: track.duration,
-        format: track.format,
-        filePath: track.filePath,
-      }));
-
-    const state: PersistedState = {
-      volume: this.volume,
-      muted: this.muted,
-      balance: this.balance,
-      playbackRate: this.playbackRate,
-      shuffle: this.shuffle,
-      repeat: this.repeat,
-      showRemaining: this.showRemaining,
-      palette: this.palette,
-      showEqualizer: this.showEqualizer,
-      showPlaylist: this.showPlaylist,
-      compact: this.compact,
-      equalizer: this.equalizer,
-      savedTracks,
-    };
-    return savePersistedState(state);
   }
 
   private syncPlaylistView(): void {
@@ -1468,145 +1198,16 @@ export class MPlay3rApp {
 
   private syncPluginViews(): void {
     const slots = this.pluginHost.getSlots();
-    const activeKeys = new Set(slots.map(s => s.key));
-    for (const [key, mounted] of Array.from(this.mountedSlots.entries())) {
-      if (!activeKeys.has(key)) {
-        try {
-          mounted.cleanup?.();
-        } catch {
-          // Isolate plugin cleanup failures.
-        }
-        this.mountedSlots.delete(key);
-      }
-    }
-
+    this.slotMounts.keep(slots.map(s => s.key));
     this.pluginSlots = slots;
     const panelSlots = slots.filter(s => s.slot === 'panel');
     if (this.activePluginPanelKey && !panelSlots.some(s => s.key === this.activePluginPanelKey)) {
       this.activePluginPanelKey = panelSlots[0]?.key ?? '';
     }
 
-    const nextTheme = this.pluginHost.getActiveTheme();
-    if (this.mountedThemeRoot && (!nextTheme || nextTheme.id !== this.mountedThemeRoot.id)) {
-      try {
-        this.mountedThemeRoot.cleanup?.();
-      } catch {
-        // Isolate theme teardown failures.
-      }
-      this.mountedThemeRoot = undefined;
-    }
-    this.activePluginTheme = nextTheme;
-  }
-
-  private bindSlotElement(slot: RegisteredPluginSlot, el: HTMLElement | undefined): void {
-    const existing = this.mountedSlots.get(slot.key);
-    if (!el) {
-      if (existing) {
-        try {
-          existing.cleanup?.();
-        } catch {
-          // Isolate cleanup errors.
-        }
-        this.mountedSlots.delete(slot.key);
-      }
-      return;
-    }
-    if (existing && existing.el === el) {
-      return;
-    }
-    if (existing) {
-      try {
-        existing.cleanup?.();
-      } catch {
-        // Isolate cleanup errors.
-      }
-    }
-    const record: { el: HTMLElement; cleanup?: PluginDisposer } = { el };
-    this.mountedSlots.set(slot.key, record);
-    try {
-      const maybeDisposer = slot.mount(el, `#${this.playerId}`);
-      void Promise.resolve(maybeDisposer)
-        .then(cleanup => {
-          if (typeof cleanup === 'function') {
-            if (this.mountedSlots.get(slot.key) === record) {
-              record.cleanup = cleanup;
-            } else {
-              cleanup();
-            }
-          }
-        })
-        .catch(() => {
-          // Isolate asynchronous slot mount failures.
-        });
-    } catch {
-      // Isolate synchronous slot mount failures.
-    }
-  }
-
-  private bindThemeRootElement(theme: RegisteredPluginTheme, el: HTMLElement | undefined): void {
-    if (!el) {
-      if (this.mountedThemeRoot) {
-        try {
-          this.mountedThemeRoot.cleanup?.();
-        } catch {
-          // Isolate cleanup errors.
-        }
-        this.mountedThemeRoot = undefined;
-      }
-      return;
-    }
-    if (this.mountedThemeRoot && this.mountedThemeRoot.id === theme.id && this.mountedThemeRoot.el === el) {
-      return;
-    }
-    if (this.mountedThemeRoot) {
-      try {
-        this.mountedThemeRoot.cleanup?.();
-      } catch {
-        // Isolate cleanup errors.
-      }
-    }
-    const record: { id: string; el: HTMLElement; cleanup?: PluginDisposer } = { id: theme.id, el };
-    this.mountedThemeRoot = record;
-    if (!theme.mountLayout) {
-      return;
-    }
-    try {
-      const maybeDisposer = theme.mountLayout(el, `#${this.playerId}`);
-      void Promise.resolve(maybeDisposer)
-        .then(cleanup => {
-          if (typeof cleanup === 'function') {
-            if (this.mountedThemeRoot === record) {
-              record.cleanup = cleanup;
-            } else {
-              cleanup();
-            }
-          }
-        })
-        .catch(() => {
-          // Isolate theme mount errors.
-        });
-    } catch {
-      // Isolate theme mount errors.
-    }
-  }
-
-  private teardownAllSlots(): void {
-    for (const mounted of this.mountedSlots.values()) {
-      try {
-        mounted.cleanup?.();
-      } catch {
-        // Ignore teardown errors.
-      }
-    }
-    this.mountedSlots.clear();
-    if (this.mountedThemeRoot) {
-      try {
-        this.mountedThemeRoot.cleanup?.();
-      } catch {
-        // Ignore teardown errors.
-      }
-      this.mountedThemeRoot = undefined;
-    }
+    const theme = this.pluginHost.getActiveTheme();
+    this.themeMounts.keep(theme ? [theme.id] : []);
+    this.activePluginTheme = theme;
   }
 
   private async notify(message: string, variant: '' | 'success' | 'warning' | 'error' = ''): Promise<void> {
@@ -1618,106 +1219,6 @@ export class MPlay3rApp {
     this.toasterEl.mods = variant ? [variant] : [];
     this.toasterEl.messages = [message];
     await this.toasterEl.displayToast?.();
-  }
-
-  /** Takes a place behind the owner of MediaSession while it is in use; else the last player loaded owns it. */
-  private joinMediaSession(): void {
-    if (livePlayers.includes(this)) {
-      return;
-    }
-    const owner = livePlayers[livePlayers.length - 1];
-    if (owner?.status === 'playing' || owner?.status === 'paused') {
-      livePlayers.unshift(this);
-    } else {
-      this.claimMediaSession();
-    }
-  }
-
-  private claimMediaSession(): void {
-    const previous = livePlayers[livePlayers.length - 1];
-    if (livePlayers.includes(this)) {
-      livePlayers.splice(livePlayers.indexOf(this), 1);
-    }
-    livePlayers.push(this);
-    this.setMediaSessionHandlers(true);
-    if (this.status !== 'stopped') {
-      this.updateMediaSessionMetadata(this.playlist.getCurrentTrack());
-    } else if (previous && previous !== this) {
-      this.updateMediaSessionMetadata(null);
-    }
-    this.updateMediaSessionState();
-  }
-
-  /** Leaves the players of the page; the owner of MediaSession clears it and hands it over. */
-  private releaseMediaSession(): void {
-    const index = livePlayers.indexOf(this);
-    if (index < 0) {
-      return;
-    }
-    if (index === livePlayers.length - 1) {
-      this.setMediaSessionHandlers(false);
-      this.status = 'stopped';
-      this.updateMediaSessionMetadata(null);
-      this.updateMediaSessionState();
-      livePlayers.pop();
-      livePlayers[livePlayers.length - 1]?.claimMediaSession();
-    } else {
-      livePlayers.splice(index, 1);
-    }
-  }
-
-  private ownsMediaSession(): boolean {
-    return livePlayers[livePlayers.length - 1] === this && typeof navigator !== 'undefined' && 'mediaSession' in navigator;
-  }
-
-  private setMediaSessionHandlers(active: boolean): void {
-    if (!this.ownsMediaSession()) {
-      return;
-    }
-    const handlers: Array<[MediaSessionAction, () => Promise<void>]> = [
-      ['play', () => this.play()],
-      ['pause', () => this.pause()],
-      ['stop', () => this.stop()],
-      ['previoustrack', () => this.previous()],
-      ['nexttrack', () => this.next()],
-      ['seekbackward', () => this.seekRelative(-10)],
-      ['seekforward', () => this.seekRelative(10)],
-    ];
-    for (const [action, handler] of handlers) {
-      try {
-        navigator.mediaSession.setActionHandler(action, active ? () => void handler() : null);
-      } catch {
-        // Some WebViews do not support every MediaSession action.
-      }
-    }
-  }
-
-  private updateMediaSessionMetadata(track: Track | null): void {
-    if (!this.ownsMediaSession() || typeof MediaMetadata === 'undefined') {
-      return;
-    }
-    try {
-      navigator.mediaSession.metadata = track
-        ? new MediaMetadata({
-            title: track.title,
-            artist: track.artist || 'mPlay3r',
-            album: track.album || '',
-          })
-        : null;
-    } catch {
-      // Ignore MediaMetadata failures.
-    }
-  }
-
-  private updateMediaSessionState(): void {
-    if (!this.ownsMediaSession()) {
-      return;
-    }
-    try {
-      navigator.mediaSession.playbackState = this.status === 'playing' ? 'playing' : this.status === 'paused' ? 'paused' : 'none';
-    } catch {
-      // Ignore playbackState errors.
-    }
   }
 
   /** Updates the time shown by the transport, after a change that does not render the root; `el` comes from each render. */
@@ -1817,7 +1318,7 @@ export class MPlay3rApp {
           <div
             class="mp-slot --theme-root"
             key={`theme:${activeTheme.id}`}
-            ref={el => this.bindThemeRootElement(activeTheme, el as HTMLElement | undefined)}
+            ref={el => this.themeMounts.bind(activeTheme.id, el, root => activeTheme.mountLayout?.(root, targetSelector))}
           />
         ) : (
           <div class="mp-app__shell" role="region" aria-label="mPlay3r audio player">
@@ -1841,7 +1342,7 @@ export class MPlay3rApp {
                   class="mp-slot --visualizer"
                   key={slot.key}
                   data-mp-slot={slot.key}
-                  ref={el => this.bindSlotElement(slot, el as HTMLElement | undefined)}
+                  ref={el => this.slotMounts.bind(slot.key, el, root => slot.mount(root, targetSelector))}
                 />
               ))}
 
@@ -1870,7 +1371,7 @@ export class MPlay3rApp {
                   class="mp-slot --track-info"
                   key={slot.key}
                   data-mp-slot={slot.key}
-                  ref={el => this.bindSlotElement(slot, el as HTMLElement | undefined)}
+                  ref={el => this.slotMounts.bind(slot.key, el, root => slot.mount(root, targetSelector))}
                 />
               ))}
 
@@ -1911,7 +1412,7 @@ export class MPlay3rApp {
                   class="mp-slot --panel"
                   key={activePanel.key}
                   data-mp-slot={activePanel.key}
-                  ref={el => this.bindSlotElement(activePanel, el as HTMLElement | undefined)}
+                  ref={el => this.slotMounts.bind(activePanel.key, el, root => activePanel.mount(root, targetSelector))}
                 />
               </div>
             )}

@@ -133,7 +133,20 @@ test('opens over a theme which replaces the interface, and Default brings the in
     await dialog(page).evaluate(element => element.__same && element.matches(':modal') && element.contains(document.activeElement)),
     true,
   );
-  // The button which opened the window did not exist: the focus goes to the one of the interface.
+  // The button which opened the window did not exist: the focus goes to the one of the interface, even where the browser
+  // leaves it in the closed window until the next frame, as the HTML standard allows (Chromium 153, but not 159).
+  await dialog(page).evaluate(element => {
+    const inside = document.activeElement;
+    element.addEventListener('close', () => delete document.activeElement);
+    element.close = () => {
+      HTMLDialogElement.prototype.close.call(element);
+      const { get } = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement');
+      Object.defineProperty(document, 'activeElement', {
+        configurable: true,
+        get: () => (get.call(document) === document.body ? inside : get.call(document)),
+      });
+    };
+  });
   await page.keyboard.press('Escape');
   await closed(page);
   assert.equal(await settingsButton(page).evaluate(element => element === document.activeElement), true);

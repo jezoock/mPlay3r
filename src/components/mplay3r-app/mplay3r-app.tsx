@@ -206,9 +206,10 @@ export class MPlay3rApp {
     if (!next) {
       this.settingsClosings += 1;
       this.slotMounts.keep(this.pluginSlots.filter(s => s.slot !== 'settings').map(s => s.key));
-      this.host.querySelector<HTMLDialogElement>('.mp-settings')?.close();
-      // What opened the window is gone, or never had the focus.
-      if (document.activeElement === document.body) {
+      const dialog = this.host.querySelector<HTMLDialogElement>('.mp-settings');
+      dialog?.close();
+      // What opened the window is gone, or never had the focus: browsers may leave it in the closed window for a while.
+      if (document.activeElement === document.body || dialog?.contains(document.activeElement)) {
         this.host.querySelector<HTMLElement>('.mp-header__settings')?.focus();
       }
     }

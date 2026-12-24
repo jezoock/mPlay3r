@@ -4,6 +4,12 @@ All notable changes to **mPlay3r** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **License**: mPlay3r moves from the MIT License to the [PolyForm Noncommercial License 1.0.0](LICENSE). Using, changing and sharing it stay free for noncommercial purposes, and commercial use is no longer permitted. Versions up to 0.2.0 stay under the MIT License. The web build now includes the license text.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

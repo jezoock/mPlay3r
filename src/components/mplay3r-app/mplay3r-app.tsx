@@ -19,7 +19,6 @@ import {
 } from '../../core';
 import type {
   DesktopAppInfo,
-  DesktopAudioFile,
   EqualizerState,
   PaletteId,
   PersistedState,
@@ -43,6 +42,7 @@ import type {
   RegisteredPluginTheme,
   TrackMetadataPatch,
 } from '../../plugins/types';
+import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
 
 let instanceCounter = 0;
 
@@ -50,98 +50,12 @@ let instanceCounter = 0;
 const PERSIST_DELAY_MS = 200;
 /** Attributes of the markup that take precedence over the saved state. */
 const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
-/** Playlist entries that are addresses, not file paths. */
-const URL_ENTRY = /^((https?|blob|data|file|mplay3r):|[a-z][a-z0-9+.-]+:\/\/)/i;
 
 /** The players of the page. MediaSession is shared: the last one of the list owns it. */
 const livePlayers: MPlay3rApp[] = [];
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/**
- * Authorizes native paths and tells which file each one leads to; missing files have no entry.
- * The answers carry canonical paths and leave missing files out: only an identical path, or a path asked
- * alone, pairs an answer with its request.
- */
-async function resolveNativePaths(bridge: PlatformBridge, paths: string[]): Promise<Map<string, DesktopAudioFile>> {
-  const found = new Map<string, DesktopAudioFile>();
-  const answers = (await bridge.resolveAudioPaths(paths)) ?? [];
-  const byPath = new Map(answers.map(file => [file.path, file]));
-  const others = new Set<string>();
-  let paired = 0;
-  for (const path of paths) {
-    const file = byPath.get(path);
-    if (file) {
-      found.set(path, file);
-      paired += 1;
-    } else {
-      others.add(path);
-    }
-  }
-  // Without an answer left over, the other paths lead nowhere.
-  const queue = answers.length > paired ? Array.from(others) : [];
-  for (let start = 0; start < queue.length; start += 16) {
-    await Promise.all(
-      queue.slice(start, start + 16).map(async path => {
-        const [file] = (await bridge.resolveAudioPaths([path])) ?? [];
-        if (file) {
-          found.set(path, file);
-        }
-      }),
-    );
-  }
-  return found;
-}
-
-/** A playlist location as a native path; a relative one starts from `dir`, the folder of the playlist. */
-function toNativePath(entry: string, dir: string): string {
-  // Drive or share of a Windows folder.
-  const root = /^([a-z]:|\\\\[^\\]+\\[^\\]+)/i.exec(dir)?.[0];
-  // Already absolute on POSIX, or written for Windows and read elsewhere: kept as it is.
-  if (!root && /^(\/|\\\\|[a-z]:)/i.test(entry)) {
-    return entry;
-  }
-  const separator = root ? '\\' : '/';
-  const path = entry.replace(root ? /\//g : /\\/g, separator).replace(/^(\.[\\/]+)+/, '');
-  if (root ? /^([a-z]:|\\\\)/i.test(path) : path.startsWith('/')) {
-    return path;
-  }
-  if (path.startsWith('\\')) {
-    return root + path;
-  }
-  return /[\\/]$/.test(dir) ? dir + path : dir + separator + path;
-}
-
-/**
- * Makes the files of an imported desktop playlist playable, keeping the order, titles and durations.
- * `missing` counts the files that were not found: their entries stay, with the path they point to.
- */
-async function locatePlaylistTracks(bridge: PlatformBridge, entries: TrackInput[], dir: string) {
-  const paths = entries.map(entry => {
-    if (entry.filePath) {
-      return dir ? toNativePath(entry.filePath, dir) : entry.filePath;
-    }
-    return dir && !URL_ENTRY.test(entry.src) ? toNativePath(entry.src, dir) : undefined;
-  });
-  const files = await resolveNativePaths(
-    bridge,
-    paths.filter((path): path is string => Boolean(path)),
-  );
-  let missing = 0;
-  const tracks = entries.map((entry, index) => {
-    const path = paths[index];
-    if (!path) {
-      return entry;
-    }
-    const file = files.get(path);
-    if (!file) {
-      missing += 1;
-    }
-    return { ...entry, src: file?.url ?? path, filePath: file?.path ?? path };
-  });
-  return { tracks, missing };
-}
 
 interface ToasterRef extends HTMLElement {
   messages?: string | string[];
@@ -1327,19 +1241,15 @@ export class MPlay3rApp {
   }
 
   private async restoreDesktopTracks(session: number, bridge: PlatformBridge, savedTracks: TrackInput[]): Promise<void> {
-    const paths = savedTracks.map(t => t.filePath).filter((p): p is string => Boolean(p));
     let restored = savedTracks;
     let notice = '';
     try {
-      const files = await resolveNativePaths(bridge, paths);
-      restored = savedTracks.flatMap(track => {
-        if (!track.filePath) {
-          return [track];
-        }
-        const file = files.get(track.filePath);
-        return file ? [{ ...track, src: file.url, filePath: file.path }] : [];
-      });
-      const missing = savedTracks.length - restored.length;
+      const files = await resolveNativePaths(
+        bridge,
+        savedTracks.map(track => track.filePath),
+      );
+      const { tracks, missing } = relinkSavedTracks(savedTracks, files);
+      restored = tracks;
       if (missing) {
         notice = `${plural(missing, 'saved track')} ${missing === 1 ? 'was' : 'were'} not found.`;
       }

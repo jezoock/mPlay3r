@@ -40,6 +40,7 @@ import type {
   TrackMetadataPatch,
 } from '../../plugins/types';
 import type { MpStoreCustomEvent } from '../../components';
+import { settingsTabs } from '../mp-settings/tabs';
 import { runShortcut } from './keyboard';
 import { readLocalFile } from './local-files';
 import {
@@ -112,6 +113,11 @@ export class MPlay3rApp {
   @Prop({ mutable: true, reflect: true }) showStore = false;
   /** Optional custom JSON registry URLs for the Plugin Store (defaults to jezoock/mPlay3r-addons). */
   @Prop() storeRegistries?: string[];
+  /**
+   * Whether the user can install plugins. `false`, set before the player loads, removes the plugins and the Store from the
+   * Settings window, and leaves out the plugins installed before. `registerPlugin()` still works for the page.
+   */
+  @Prop() allowPlugins = true;
   /** Persist volume, equalizer, palette, shuffle, and repeat in localStorage (or desktop portable storage). */
   @Prop() persist = true;
   /** Renders only slotted content so custom themes or external web apps can supply their own UI via `ds-trigger`. */
@@ -237,7 +243,9 @@ export class MPlay3rApp {
 
   @Watch('showStore')
   showStoreWatcher(next: boolean) {
-    if (next) {
+    if (next && !this.allowPlugins) {
+      this.showStore = false;
+    } else if (next) {
       this.settingsTab = 'store';
       this.showSettings = true;
     } else if (this.settingsTab === 'store') {
@@ -772,10 +780,13 @@ export class MPlay3rApp {
 
   /**
    * Opens the Settings window, or closes it. With a tab (`general`, `theme`, `plugins`, `store`), an open window goes to this
-   * tab, and closes if it shows it already.
+   * tab, and closes if it shows it already. A tab which the page has removed gives the first one.
    */
   @Method()
   async toggleSettings(tab: SettingsTab = this.settingsTab): Promise<void> {
+    if (!settingsTabs(this.allowPlugins, this.palette).some(([id]) => id === tab)) {
+      tab = 'general';
+    }
     const show = !this.showSettings || tab !== this.settingsTab;
     this.settingsTab = tab;
     this.showSettings = show;
@@ -1051,7 +1062,9 @@ export class MPlay3rApp {
       getAudioContext: () => this.getAudioContext(),
       notify: (message, variant) => this.notify(message, variant),
     };
-    this.pluginHost = new PluginHost(adapter, this.persist ? undefined : createMemoryPluginStorage(), { bundles: this.persist });
+    this.pluginHost = new PluginHost(adapter, this.persist ? undefined : createMemoryPluginStorage(), {
+      bundles: this.persist && this.allowPlugins,
+    });
     this.unsubscribePluginHost = this.pluginHost.subscribe(() => this.syncPluginViews());
   }
 
@@ -1561,6 +1574,7 @@ export class MPlay3rApp {
             pluginHost={this.pluginHost}
             mounts={this.slotMounts}
             tab={this.settingsTab}
+            allowPlugins={this.allowPlugins}
             palette={this.palette}
             showRemaining={this.showRemaining}
             playbackRate={this.playbackRate}

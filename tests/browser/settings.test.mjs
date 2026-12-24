@@ -308,6 +308,52 @@ test('without a plugin, a button leads to the Store', async t => {
   await page.locator('mplay3r-app[show-settings]:not([show-store])').waitFor();
 });
 
+test('a page without plugins has no Store, and leaves out the plugins installed before', async t => {
+  const { page } = await harness.open(t);
+  await importFile(page, 'saved.js', themeSource('saved', ['a']));
+
+  const visit = async attributes => {
+    harness.server.setFile(
+      '/host.html',
+      `<!doctype html><script type="module" src="/build/mplay3r.esm.js"></script><mplay3r-app ${attributes}></mplay3r-app>`,
+    );
+    await page.goto(harness.server.url('/host.html'));
+    await waitForPlayer(page);
+  };
+  const tabs = () => dialog(page).getByRole('tab').allTextContents();
+  const plugins = () =>
+    page.evaluate(async () => {
+      const host = await document.querySelector('mplay3r-app').getPluginHost();
+      await host.restore();
+      return host.getPlugins().map(plugin => plugin.manifest.id);
+    });
+
+  await visit('allow-plugins="false" show-store');
+  assert.equal(await page.evaluate(() => document.querySelector('mplay3r-app').showStore), false);
+  assert.equal(await page.locator('mp-settings').count(), 0);
+  assert.deepEqual(await plugins(), []);
+  await callPlayer(page, 'toggleStore');
+  await dialog(page).waitFor();
+  assert.deepEqual(await tabs(), ['General', 'Theme']);
+  assert.equal(await tab(page, 'General').getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('End');
+  await choice(page, 'Amber').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await dialog(page).getByText('Playback speed').waitFor();
+  await callPlayer(page, 'toggleStore');
+  await closed(page);
+
+  await visit('allow-plugins="false" palette="inherit"');
+  await open(page, 'theme');
+  assert.deepEqual(await tabs(), ['General']);
+  await dialog(page).getByText('Playback speed').waitFor();
+  await registerWithSettings(page, 'mine');
+  assert.deepEqual(await plugins(), ['mine']);
+
+  await visit('');
+  assert.deepEqual(await plugins(), ['saved']);
+});
+
 test('works with the keyboard alone, away from the shortcuts of the player', async t => {
   const { page } = await harness.open(t);
   await callPlayer(page, 'addTracks', [[{ src: harness.server.wavUrl('a'), title: 'A' }]]);

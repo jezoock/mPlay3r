@@ -5,13 +5,7 @@ import { CORE_VERSION } from '../../core/internal';
 import type { PluginHost } from '../../plugins/host';
 import type { PluginDisposer, RegisteredPluginSlot } from '../../plugins/types';
 import type { PluginMounts } from '../mplay3r-app/plugin-mounts';
-
-const TABS: Array<[id: SettingsTab, label: string]> = [
-  ['general', 'General'],
-  ['theme', 'Theme'],
-  ['plugins', 'Plugins'],
-  ['store', 'Store'],
-];
+import { settingsTabs } from './tabs';
 
 /** What `keyboard.ts` binds. */
 const SHORTCUTS = [
@@ -47,6 +41,7 @@ export class MpSettings {
   /** Those of the player, which cleans up the settings of the plugins as soon as it closes the window. */
   @Prop() mounts!: PluginMounts;
   @Prop() tab: SettingsTab = 'general';
+  @Prop() allowPlugins = true;
   @Prop() palette?: PaletteId;
   @Prop() showRemaining = false;
   @Prop() playbackRate = 1;
@@ -81,6 +76,10 @@ export class MpSettings {
 
   private get player() {
     return this.el.closest('mplay3r-app')!;
+  }
+
+  private get tabs() {
+    return settingsTabs(this.allowPlugins, this.palette);
   }
 
   private open() {
@@ -137,12 +136,13 @@ export class MpSettings {
   };
 
   private handleTabKey = async (event: KeyboardEvent) => {
-    const index = TABS.findIndex(([id]) => id === this.tab);
-    const next = { ArrowLeft: index + TABS.length - 1, ArrowRight: index + 1, Home: 0, End: TABS.length - 1 }[event.key];
+    const tabs = this.tabs;
+    const index = tabs.findIndex(([id]) => id === this.tab);
+    const next = { ArrowLeft: index + tabs.length - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
     if (next !== undefined) {
       event.preventDefault();
-      (event.currentTarget as Element).querySelectorAll<HTMLElement>('[role=tab]')[next % TABS.length].focus();
-      await this.showTab(TABS[next % TABS.length][0]);
+      (event.currentTarget as Element).querySelectorAll<HTMLElement>('[role=tab]')[next % tabs.length].focus();
+      await this.showTab(tabs[next % tabs.length][0]);
     }
   };
 
@@ -319,7 +319,7 @@ export class MpSettings {
             </ds-trigger>
           </header>
           <div class="mp-settings__tabs" role="tablist" aria-labelledby={id} onKeyDown={event => void this.handleTabKey(event)}>
-            {TABS.map(([name, label]) => (
+            {this.tabs.map(([name, label]) => (
               <button
                 type="button"
                 role="tab"

@@ -119,6 +119,8 @@ For completely custom UIs (and Phase 2 full-layout themes), add `headless`:
 - **`<mp-mini>`** controls a player from anywhere in the page, on one line from 200 px wide: previous, play, next and the name of the track. The player may be hidden, come later or be replaced, and goes on without the line. The `labels` property gives its texts, in English by default: `line.labels = { play: 'Lire', noTrack: 'Aucun morceau' }`. The names are `player` (the group of buttons), `previous`, `play`, `pause`, `next` and `noTrack`.
 - **`palette="inherit"`** takes the colors, fonts and radii of the dot-stash tokens of the page (`--ds-color-*`…). They may change at any time, for a dark mode for example. The Settings window then offers no color. A line has the palette of its player.
 
+**`allow-plugins="false"`** gives a player without plugins: the Settings window has no Plugins nor Store, and the plugins installed before do not start. `registerPlugin()` still works for those of your page.
+
 `palette`, `showEqualizer`, `showPlaylist` and `compact` win over the saved state when the page sets them, as attributes or as properties, before the player loads.
 
 For the desktop features in another Tauri application, see [docs/EMBED-DESKTOP.md](docs/EMBED-DESKTOP.md).

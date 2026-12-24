@@ -60,7 +60,7 @@ The player needs, in addition to what Tauri needs (`connect-src ipc: http://ipc.
 
 - `connect-src` needs nothing more to play local files.
 - With `style-src 'self'`, the styles of Stencil components need the nonce of Tauri: `<meta name="csp-nonce" content="__TAURI_STYLE_NONCE__" />` in the page.
-- The plugins of the player are loaded from `blob:` (`script-src`) and downloaded from `https://raw.githubusercontent.com` (`connect-src`). A policy without them blocks the Store and its plugins, and nothing else. The style of a theme from a plugin has no nonce, so `style-src 'self'` blocks it.
+- The plugins of the player are loaded from `blob:` (`script-src`) and downloaded from `https://raw.githubusercontent.com` (`connect-src`). A policy without them blocks the Store and its plugins, and nothing else: set `allow-plugins="false"` on the player to remove both from its Settings window. The style of a theme from a plugin has no nonce, so `style-src 'self'` blocks it.
 - On Windows, windows with `useHttpsScheme` are not supported: the addresses of the files are in `http:`.
 
 ## Not included

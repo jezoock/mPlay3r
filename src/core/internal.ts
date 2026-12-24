@@ -27,4 +27,4 @@ export function safeFetcher(custom?: typeof fetch): typeof fetch {
 }
 
 /** Version of the core API, checked against package.json by scripts/check-release.mjs. */
-export const CORE_VERSION = '0.2.0';
+export const CORE_VERSION = '0.3.0';

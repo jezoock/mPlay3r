@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - **Settings window**: a "Settings" button replaces "Store" and the color swatches in the header. One window gathers the application (time display, playback speed, shortcuts, about), the theme (interface and colors), the plugins with their own settings (new `settings` slot) and the Store. It also opens over themes which replace the whole interface, and the interface you choose is kept for the next start. New `toggleSettings(tab?)` and `show-settings`; `toggleStore()` and `show-store` open it on the Store.

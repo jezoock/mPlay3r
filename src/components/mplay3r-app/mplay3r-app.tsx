@@ -1244,7 +1244,7 @@ export class MPlay3rApp {
     }
 
     const theme = this.pluginHost.getActiveTheme();
-    this.themeMounts.keep(theme ? [theme.id] : []);
+    this.themeMounts.keep(theme ? [theme.key] : []);
     this.activePluginTheme = theme;
   }
 
@@ -1355,8 +1355,8 @@ export class MPlay3rApp {
         ) : customThemeLayout && activeTheme ? (
           <div
             class="mp-slot --theme-root"
-            key={`theme:${activeTheme.id}`}
-            ref={el => this.themeMounts.bind(activeTheme.id, el, root => activeTheme.mountLayout?.(root, targetSelector))}
+            key={activeTheme.key}
+            ref={el => this.themeMounts.bind(activeTheme.key, el, root => activeTheme.mountLayout?.(root, targetSelector))}
           />
         ) : (
           <div class="mp-app__shell" role="region" aria-label="mPlay3r audio player">

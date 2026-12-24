@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Plugin Store**: it opens at once. Registries are queried together with an 8-second limit, partial results and failures are shown, and the catalog is kept between two openings. The reason of a plugin failure is displayed, and a plugin file over 20 MB is refused before it is read.
 - **Plugin `.zip` import**: compressed archives no longer hang in the browser.
 - **Offline web app**: it opens offline after a single visit. An update applies once all its tabs are closed, so two versions are never mixed.
+- **Themes**: when two plugins give the same id to their themes, switching from one to the other shows the right one.
 
 ### Security
 

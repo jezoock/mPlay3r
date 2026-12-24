@@ -173,14 +173,28 @@ test('a released player does not overwrite what is saved', async t => {
   assert.equal((await savedState(page)).savedTracks.length, 1);
 });
 
-test('tracks added to a player out of the page are not saved once it is back', async t => {
+test('tracks added to a player out of the page are in its playlist once it is back', async t => {
   const { page } = await open(t);
   await removePlayer(page);
+  await pause(100);
   await callRemoved(page, 'addTracks', [[track('a')]]);
   await reattachPlayer(page);
-  await callPlayer(page, 'setVolume', [0.3]);
-  await waitFor(async () => (await savedState(page))?.volume === 0.3, { message: 'the volume was not saved' });
-  assert.deepEqual((await savedState(page)).savedTracks, []);
+
+  assert.deepEqual(titles(await waitForState(page, s => s.currentTrack)), ['a']);
+  await callPlayer(page, 'play');
+  await waitForState(page, s => s.currentTime > 0.3);
+  const savedTitles = async () => (await savedState(page))?.savedTracks.map(item => item.title).join();
+  await waitFor(async () => (await savedTitles()) === 'a', { message: 'the track was not saved' });
+
+  // Now that the saved playlist is not empty, they come after it.
+  await removePlayer(page);
+  await pause(100);
+  await callRemoved(page, 'addTracks', [[track('b')]]);
+  await reattachPlayer(page);
+  assert.deepEqual(titles(await waitForState(page, s => s.tracks.length === 2)), ['a', 'b']);
+  await callPlayer(page, 'next');
+  await waitForState(page, s => s.currentTrack.title === 'b' && s.currentTime > 0.3);
+  await waitFor(async () => (await savedTitles()) === 'a,b', { message: 'the second track was not saved' });
 });
 
 test('the pending state is saved when the page is hidden or closed', async t => {

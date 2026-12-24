@@ -24,6 +24,9 @@ const MAX_REJECTIONS_IN_FLIGHT: usize = 8;
 /// Time a client gets to send its request when the server is full and will answer `503` anyway.
 const REJECTION_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// With digits only, four characters would leave just 10,000 PINs to try.
+const MIN_PIN_LENGTH: usize = 6;
+
 const DEFAULT_BROADCAST_JSON: &str =
     r#"{"roomName":"mPlay3r Listening Party","hostName":"Desktop Host","status":"stopped","positionSec":0,"playbackRate":1,"updatedAtMs":0}"#;
 
@@ -622,8 +625,8 @@ impl LanServerManager {
             allowed_origins,
         } = options;
         let allowed_origins = normalize_origins(&allowed_origins)?;
-        if config.pin.trim().len() < 4 {
-            return Err("LAN PIN must be at least 4 characters.".to_string());
+        if config.pin.trim().chars().count() < MIN_PIN_LENGTH {
+            return Err(format!("LAN PIN must be at least {MIN_PIN_LENGTH} characters."));
         }
         if config.bearer_token.trim().len() < 16 {
             return Err("LAN Bearer token must be at least 16 characters.".to_string());
@@ -1731,11 +1734,11 @@ mod tests {
     fn brute_forcing_the_pin_over_http_is_throttled() {
         let dir = temp_dir("bruteforce");
         let mgr = LanServerManager::default();
-        let port = mgr.start(config(&dir, "1999")).unwrap().port.unwrap();
+        let port = mgr.start(config(&dir, "001999")).unwrap().port.unwrap();
 
         let mut compared = 0;
         for guess in 0..2000 {
-            let response = try_pin(port, &format!("{guess:04}"));
+            let response = try_pin(port, &format!("{guess:06}"));
             assert!(!response.contains(TOKEN), "PIN found after {} attempts", guess + 1);
             if response.starts_with("HTTP/1.1 429 Too Many Requests\r\n") {
                 let retry_after: u64 = header(&response, "Retry-After").unwrap().parse().unwrap();
@@ -1746,6 +1749,22 @@ mod tests {
             }
         }
         assert!(compared <= 24, "{compared} guesses were compared");
+
+        assert!(mgr.stop());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pin_needs_six_characters() {
+        let dir = temp_dir("pin_length");
+        let mgr = LanServerManager::default();
+        // Spaces around do not count, and neither do the extra bytes of an accented letter.
+        for pin in ["", "1234", "12345", " 12345 ", "12\u{e9}45"] {
+            let refused = mgr.start(config(&dir, pin)).err();
+            assert_eq!(refused.as_deref(), Some("LAN PIN must be at least 6 characters."), "{pin:?}");
+        }
+        assert!(!mgr.status().running);
+        assert!(mgr.start(config(&dir, "123456")).is_ok());
 
         assert!(mgr.stop());
         let _ = fs::remove_dir_all(&dir);

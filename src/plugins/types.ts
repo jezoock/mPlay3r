@@ -122,6 +122,8 @@ export interface PluginThemeDescriptor {
 
 export interface RegisteredPluginTheme extends PluginThemeDescriptor {
   pluginId: string;
+  /** Expected by `PluginHost.setActiveTheme()`: two plugins may give the same `id` to their themes. */
+  key: string;
 }
 
 /** Extensible contract for Phase 2 Radio plugins & per-ISP-box micro-plugins (Freebox, Bbox, Livebox, SFR). */

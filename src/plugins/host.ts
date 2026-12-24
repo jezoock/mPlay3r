@@ -748,7 +748,7 @@ export class PluginHost {
           return nothing;
         }
         const key = `${pluginId}:${theme.id}`;
-        this.themes.set(key, { ...theme, pluginId });
+        this.themes.set(key, { ...theme, pluginId, key });
         // Saved plugins start in any order: the theme of the last one installed is used.
         const order = Array.from(this.entries.keys());
         const active = this.getActiveTheme();

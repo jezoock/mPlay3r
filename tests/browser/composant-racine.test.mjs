@@ -302,6 +302,47 @@ test('removing a player deactivates its plugins once, and it accepts them again 
   assert.deepEqual(await page.evaluate(() => [window.__activations, window.__deactivations]), [2, 1]);
 });
 
+test('a theme replaces the one of another plugin which has the same id', async t => {
+  const { page } = await open(t);
+  await page.evaluate(async () => {
+    window.__themes = [];
+    for (const id of ['first', 'second']) {
+      await document.querySelector('mplay3r-app').registerPlugin({
+        manifest: { id, name: id, version: '1.0.0', description: 'Test', author: 'Test', category: 'theme', permissions: ['theme'] },
+        activate: ctx => {
+          const mountLayout = root => {
+            window.__themes.push(`mount ${id}`);
+            root.append(`Layout of ${id}`);
+            return () => window.__themes.push(`clean ${id}`);
+          };
+          ctx.registerTheme({ id: 'classic', name: id, mountLayout });
+        },
+      });
+      await new Promise(done => setTimeout(done, 200));
+    }
+  });
+  const activate = key =>
+    page.evaluate(async theme => (await document.querySelector('mplay3r-app').getPluginHost()).setActiveTheme(theme), key);
+  const layout = page.locator('mplay3r-app .mp-slot.--theme-root');
+
+  // The theme of the last plugin started is used.
+  await layout.getByText('Layout of second', { exact: true }).waitFor();
+  await activate('first:classic');
+  await layout.getByText('Layout of first', { exact: true }).waitFor();
+  await activate('second:classic');
+  await layout.getByText('Layout of second', { exact: true }).waitFor();
+
+  assert.deepEqual(await page.evaluate(() => window.__themes), [
+    'mount first',
+    'clean first',
+    'mount second',
+    'clean second',
+    'mount first',
+    'clean first',
+    'mount second',
+  ]);
+});
+
 test('the store panel of a player put back shows its new plugin host', async t => {
   const { page } = await open(t);
   // Without persistence, nothing else makes the player render again.

@@ -53,8 +53,8 @@ describe('PR #4 UI components (dot-stash + ds-trigger) & minimal theme contracts
     }
   });
 
-  it('maps every ds-icon type rendered in TSX inside minimal/_icons.scss', () => {
-    const iconsScss = readText(path.join(themeDir, '_icons.scss'));
+  it('maps every ds-icon type rendered in TSX inside minimal/_icon-map.scss', () => {
+    const iconsScss = readText(path.join(themeDir, '_icon-map.scss'));
     const mappedIcons = new Set<string>();
     for (const match of iconsScss.matchAll(/^\s*([a-z0-9-]+)\s*:\s*[a-z0-9-]+\s*,/gm)) {
       mappedIcons.add(match[1]);
@@ -79,7 +79,7 @@ describe('PR #4 UI components (dot-stash + ds-trigger) & minimal theme contracts
 
     assert.ok(usedIcons.size >= 18, `Expected at least 18 icon types, found ${usedIcons.size}`);
     for (const icon of usedIcons) {
-      assert.ok(mappedIcons.has(icon), `<ds-icon type="${icon}"> is not mapped in scss/themes/minimal/_icons.scss`);
+      assert.ok(mappedIcons.has(icon), `<ds-icon type="${icon}"> is not mapped in scss/themes/minimal/_icon-map.scss`);
     }
   });
 

@@ -2,7 +2,8 @@ export type PlaybackStatus = 'stopped' | 'playing' | 'paused' | 'loading' | 'err
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-export type PaletteId = 'obsidian' | 'slate' | 'amber' | 'emerald' | 'sand';
+/** `inherit`: the colors of the page, for a player inside another application. It is neither in `PALETTES` nor saved. */
+export type PaletteId = 'obsidian' | 'slate' | 'amber' | 'emerald' | 'sand' | 'inherit';
 
 /** The tabs of the Settings window. */
 export type SettingsTab = 'general' | 'theme' | 'plugins' | 'store';
@@ -176,4 +177,16 @@ export interface PlatformBridge {
   closeWindow?(): Promise<void>;
   toggleAlwaysOnTop?(): Promise<boolean>;
   resizeWindowToContent?(width: number, height: number): Promise<void>;
+}
+
+/** The texts of the player reduced to one line (`mini`), and of the button which brings the line back. */
+export interface MiniLabels {
+  player: string;
+  previous: string;
+  play: string;
+  pause: string;
+  next: string;
+  noTrack: string;
+  expand: string;
+  reduce: string;
 }

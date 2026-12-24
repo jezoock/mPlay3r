@@ -1,0 +1,78 @@
+@use 'pkg:dot-stash/scss/engine' as *;
+
+// Palette `inherit`: the colors, fonts and radii of the page, through its dot-stash tokens. The grays of dot-stash go from the
+// page (`white`) to the text (`black`), in the dark mode of a page too. The player lies on the surface of the page: no card,
+// and the accent only on what is active or playing.
+.mp-app.--inherit {
+  --mp-bg: #{ds-color(gray, white)};
+  --mp-surface: #{ds-color(gray, white)};
+  --mp-surface-alt: #{ds-color(gray, lighter)};
+  --mp-border: #{ds-color(gray, base)};
+  --mp-text: #{ds-color(gray, darkest)};
+  --mp-text-muted: #{ds-color(gray, dark)};
+  --mp-accent-contrast: #{ds-color(gray, white)};
+  --mp-accent-soft: #{ds-color(gray, lighter)};
+
+  .mp-app__shell {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .mp-mini,
+  .mp-header,
+  .mp-transport,
+  .mp-equalizer,
+  .mp-playlist,
+  .mp-slot,
+  .mp-plugin-drawer {
+    background: none;
+  }
+
+  .mp-header__title,
+  .mp-equalizer__heading,
+  .mp-playlist__heading {
+    font-size: ds-token(font-size, 100);
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--mp-text-muted);
+  }
+
+  .mp-header__logo {
+    color: var(--mp-text-muted);
+  }
+
+  .mp-header {
+    border-bottom: 0;
+  }
+
+  .ds-control.--mp-pill {
+    border-color: transparent;
+    border-radius: ds-radius(sm);
+    letter-spacing: normal;
+
+    &:hover {
+      background-color: var(--mp-surface-alt);
+    }
+  }
+
+  .ds-button.--mp-play {
+    --ds-trigger-color: var(--mp-text);
+    --ds-trigger-background: var(--mp-surface-alt);
+    --ds-trigger-border-color: transparent;
+
+    &:hover {
+      --ds-trigger-border-color: var(--mp-border);
+    }
+  }
+
+  &.--status-playing .ds-button.--mp-play {
+    --ds-trigger-color: #{ds-color(primary, base)};
+  }
+
+  // The text of a toast on a color of status.
+  .ds-toaster:is(.--success, .--warning, .--error) {
+    --ds-toaster-color: #{ds-color(gray, white)};
+  }
+}

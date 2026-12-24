@@ -86,7 +86,7 @@ Mesures sur 2 000 pistes, pendant la lecture :
 - **Fonctions sans point d'entrée dans ce dépôt** : le partage LAN et l'écriture de tags existent en Rust et dans `desktop-bridge.ts`, mais ni l'application ni le SDK ne les appellent. Ils sont prévus pour les addons (ROADMAP, PR #11 et #14).
 - **Déclarations sans effet** : la permission `local-server` et le champ `runtime` du manifeste sont validés mais jamais appliqués. → tâche 14
 - **Petites duplications** : → tâche 15
-- **`mplay3r-app.tsx`** : 1 568 lignes qui mêlent rendu, clavier, persistance, MediaSession, fenêtre et montage des plugins. → tâche 16
+- **`mplay3r-app.tsx`** : 1 568 lignes au moment de l'audit, 1 961 au début de la vague 7, qui mêlent rendu, clavier, persistance, MediaSession, fenêtre et montage des plugins. → tâche 16
 
 ### Outillage
 

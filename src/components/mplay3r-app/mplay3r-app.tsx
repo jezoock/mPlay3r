@@ -861,7 +861,8 @@ export class MPlay3rApp {
 
     const bridge = this.getPlatform();
     if (bridge?.isDesktop()) {
-      this.desktopInfo = await bridge.getAppInfo();
+      // Only the "portable" mark is lost when it fails: the player must start all the same.
+      this.desktopInfo = await bridge.getAppInfo().catch(() => ({ isDesktop: true, isPortable: false }));
     }
     if (session === this.session && this.tracks !== undefined) {
       await this.loadTracksProp(this.tracks);

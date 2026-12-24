@@ -16,6 +16,7 @@ import {
 import type {
   DesktopAppInfo,
   EqualizerState,
+  MiniLabels,
   PaletteId,
   PlatformBridge,
   PlaybackStatus,
@@ -55,8 +56,24 @@ import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
 
-/** Attributes of the markup that take precedence over the saved state. */
-const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
+/** Settings that take precedence over the saved state when the page gives them: property, attribute, default value. */
+const PAGE_SETTINGS = [
+  ['palette', 'palette', DEFAULT_PALETTE],
+  ['showEqualizer', 'show-equalizer', false],
+  ['showPlaylist', 'show-playlist', true],
+  ['compact', 'compact', false],
+] as const;
+
+const MINI_LABELS: MiniLabels = {
+  player: 'mPlay3r audio player',
+  previous: 'Previous track',
+  play: 'Play',
+  pause: 'Pause',
+  next: 'Next track',
+  noTrack: 'No track',
+  expand: 'Show the whole player',
+  reduce: 'Reduce to one line',
+};
 
 /** Only the desktop application needs this code: the player of a web page never loads it. */
 const loadDesktopTracks = () => import('./desktop-tracks');
@@ -90,12 +107,22 @@ interface ToasterRef extends HTMLElement {
 export class MPlay3rApp {
   @Element() host!: HTMLElement;
 
-  /** Active minimalist color palette (`obsidian`, `slate`, `amber`, `emerald`, `sand`). */
+  /** Before the properties: those the page has given are already readable, their default values are not set yet. */
+  private pageSettings: string[] = PAGE_SETTINGS.map(([name]) => name).filter(name => this[name] !== undefined);
+
+  /**
+   * Active minimalist color palette (`obsidian`, `slate`, `amber`, `emerald`, `sand`), or `inherit` to take the colors, fonts
+   * and radii of the dot-stash tokens of the page.
+   */
   @Prop({ mutable: true, reflect: true }) palette: PaletteId = DEFAULT_PALETTE;
   /** Initial tracks: an array of TrackInput, a JSON string, or a URL to an `.m3u`/`.m3u8`/`.pls` file. */
   @Prop() tracks?: TrackInput[] | string;
   /** Enables compact Winamp-style windowshade layout. */
   @Prop({ mutable: true, reflect: true }) compact = false;
+  /** Reduces the player to one line: the controls and the name of the track. It belongs to the page, and is never saved. */
+  @Prop({ mutable: true, reflect: true }) mini = false;
+  /** Texts of the line (`mini`), in the language of the page. Those left out are in English. */
+  @Prop() labels?: Partial<MiniLabels>;
   /** Whether the 10-band equalizer drawer is open. */
   @Prop({ mutable: true, reflect: true }) showEqualizer = false;
   /** Whether the playlist drawer is open. */
@@ -150,6 +177,8 @@ export class MPlay3rApp {
   @Event() mpEqChange!: EventEmitter<EqualizerState>;
   /** Emitted whenever the active color palette changes. */
   @Event() mpPaletteChange!: EventEmitter<{ palette: PaletteId }>;
+  /** Emitted when the player is reduced to one line, or shown whole again. */
+  @Event() mpMiniChange!: EventEmitter<{ mini: boolean }>;
   /** Emitted on playback or file-loading errors. */
   @Event() mpError!: EventEmitter<{ message: string }>;
 
@@ -169,7 +198,11 @@ export class MPlay3rApp {
   private persistence = createPersistence(
     () => this.persist && !this.released,
     // The playlist itself: until the player is back, `trackList` may still hold tracks added while it was out of the page.
-    () => ({ ...this.createSnapshot(), tracks: this.playlist.getTracks() }),
+    () => ({
+      ...this.createSnapshot(),
+      tracks: this.playlist.getTracks(),
+      palette: this.palette === 'inherit' ? this.savedPalette : this.palette,
+    }),
   );
   private stopFollowingSize?: () => void;
   private dragDepth = 0;
@@ -184,20 +217,34 @@ export class MPlay3rApp {
   private visibleTracks: Track[] = [];
   private visibleSource?: Track[];
   private visibleQuery = '';
-  private markupSettings: string[] = [];
+  /** Written in the saved state in the place of `inherit`: the last palette of the player itself. */
+  private savedPalette = DEFAULT_PALETTE;
+  /** Only a player that its page has reduced to one line has a button to go back to it. */
+  private miniOffered = false;
+  /** The button which had the focus is replaced by its counterpart. */
+  private miniFocus = false;
   private released = false;
   private rendered = false;
   private pendingNotice?: [message: string, variant: '' | 'success' | 'warning' | 'error'];
 
   @Watch('palette')
-  paletteWatcher(next: PaletteId) {
-    if (!isValidPalette(next)) {
+  paletteWatcher(next: PaletteId, previous: PaletteId) {
+    if (next === 'inherit') {
+      this.savedPalette = previous;
+    } else if (!isValidPalette(next)) {
       this.palette = DEFAULT_PALETTE;
       return;
     }
     this.mpPaletteChange.emit({ palette: next });
     this.pluginHost?.emitPlayerEvent('paletteChange', { palette: next });
     this.persistence.schedule();
+  }
+
+  @Watch('mini')
+  miniWatcher(next: boolean) {
+    this.miniOffered = true;
+    this.miniFocus = this.host.contains(document.activeElement);
+    this.mpMiniChange.emit({ mini: next });
   }
 
   @Watch('showSettings')
@@ -210,7 +257,7 @@ export class MPlay3rApp {
       dialog?.close();
       // What opened the window is gone, or never had the focus: browsers may leave it in the closed window for a while.
       if (document.activeElement === document.body || dialog?.contains(document.activeElement)) {
-        this.host.querySelector<HTMLElement>('.mp-header__settings')?.focus();
+        this.host.querySelector<HTMLElement>('.mp-header__settings, .mp-mini__toggle')?.focus();
       }
     }
   }
@@ -240,7 +287,13 @@ export class MPlay3rApp {
     }
     this.playerId = this.host.id;
     // Read before the first render, which reflects these props as attributes.
-    this.markupSettings = MARKUP_SETTINGS.filter(name => this.host.hasAttribute(name));
+    for (const [name, attribute, initial] of PAGE_SETTINGS) {
+      // The value too: in the custom elements build, the page gives the properties after the default values are set.
+      if (this.host.hasAttribute(attribute) || this[name] !== initial) {
+        this.pageSettings.push(name);
+      }
+    }
+    this.miniOffered = this.mini;
     if (this.showStore) {
       this.showStoreWatcher(true);
     }
@@ -651,9 +704,9 @@ export class MPlay3rApp {
 
   @Method()
   async toggleEqualizer(): Promise<void> {
-    this.showEqualizer = !this.showEqualizer;
-    if (this.showEqualizer && this.compact) {
-      this.compact = false;
+    this.showEqualizer = this.mini || !this.showEqualizer;
+    if (this.showEqualizer) {
+      this.showPanels();
     }
     this.persistence.schedule();
     this.emitState();
@@ -661,9 +714,9 @@ export class MPlay3rApp {
 
   @Method()
   async togglePlaylist(): Promise<void> {
-    this.showPlaylist = !this.showPlaylist;
-    if (this.showPlaylist && this.compact) {
-      this.compact = false;
+    this.showPlaylist = this.mini || !this.showPlaylist;
+    if (this.showPlaylist) {
+      this.showPanels();
     }
     this.persistence.schedule();
     this.emitState();
@@ -676,9 +729,15 @@ export class MPlay3rApp {
     this.emitState();
   }
 
+  /** Reduces the player to one line, or shows it whole. */
+  @Method()
+  async toggleMini(): Promise<void> {
+    this.mini = !this.mini;
+  }
+
   @Method()
   async setPalette(palette: PaletteId): Promise<void> {
-    if (isValidPalette(palette)) {
+    if (palette === 'inherit' || isValidPalette(palette)) {
       this.palette = palette;
     }
   }
@@ -770,13 +829,13 @@ export class MPlay3rApp {
       if (!target) {
         return;
       }
-      this.activePluginPanelKey = this.activePluginPanelKey === target.key ? '' : target.key;
+      this.activePluginPanelKey = this.activePluginPanelKey === target.key && !this.mini ? '' : target.key;
     } else {
-      this.activePluginPanelKey = this.activePluginPanelKey ? '' : panelSlots[0].key;
+      this.activePluginPanelKey = this.activePluginPanelKey && !this.mini ? '' : this.activePluginPanelKey || panelSlots[0].key;
     }
 
-    if (this.activePluginPanelKey && this.compact) {
-      this.compact = false;
+    if (this.activePluginPanelKey) {
+      this.showPanels();
     }
   }
 
@@ -898,6 +957,12 @@ export class MPlay3rApp {
   //#endregion
 
   //#region INTERNAL HELPERS
+
+  /** The panels are hidden in the reduced layouts. */
+  private showPanels(): void {
+    this.compact = false;
+    this.mini = false;
+  }
 
   /** Creates the engine, playlist and plugin host, then loads what is saved. Runs again after a removal. */
   private async startPlayer(): Promise<void> {
@@ -1151,16 +1216,17 @@ export class MPlay3rApp {
     this.showRemaining = saved.showRemaining;
     this.equalizer = this.engine.setEqualizerState(saved.equalizer);
 
-    if (!this.markupSettings.includes('palette')) {
+    this.savedPalette = saved.palette;
+    if (!this.pageSettings.includes('palette')) {
       this.palette = saved.palette;
     }
-    if (!this.markupSettings.includes('show-equalizer')) {
+    if (!this.pageSettings.includes('showEqualizer')) {
       this.showEqualizer = saved.showEqualizer;
     }
-    if (!this.markupSettings.includes('show-playlist')) {
+    if (!this.pageSettings.includes('showPlaylist')) {
       this.showPlaylist = saved.showPlaylist;
     }
-    if (!this.markupSettings.includes('compact')) {
+    if (!this.pageSettings.includes('compact')) {
       this.compact = saved.compact;
     }
 
@@ -1353,7 +1419,21 @@ export class MPlay3rApp {
     const panelSlots = this.pluginSlots.filter(s => s.slot === 'panel');
     const activePanel = panelSlots.find(s => s.key === this.activePluginPanelKey) ?? null;
     const activeTheme = this.activePluginTheme;
-    const customThemeLayout = Boolean(activeTheme?.mountLayout);
+    const customThemeLayout = Boolean(activeTheme?.mountLayout) && !this.mini;
+    const labels = { ...MINI_LABELS, ...this.labels };
+    // A theme with a layout of its own has no button to go back to the line, which then stays on top of it.
+    const line = (this.mini || (customThemeLayout && this.miniOffered)) && (
+      <div class="mp-app__shell" key="line" role="region" aria-label={labels.player}>
+        <mp-mini
+          playerTarget={targetSelector}
+          labels={labels}
+          playing={this.status === 'playing'}
+          track={currentTrack}
+          expanded={!this.mini}
+          takeFocus={this.miniFocus}
+        />
+      </div>
+    );
 
     return (
       <Host
@@ -1363,10 +1443,12 @@ export class MPlay3rApp {
           '--dragging': this.isDraggingFiles,
           '--frameless': this.desktopInfo.isDesktop,
           '--headless': this.headless || customThemeLayout,
+          '--inherit': this.palette === 'inherit',
+          '--mini': this.mini && !this.headless,
           '--settings': this.showSettings && !this.headless,
           [`--status-${this.status}`]: true,
         }}
-        data-mp-palette={this.palette}
+        data-mp-palette={this.palette === 'inherit' ? undefined : this.palette}
         data-mp-status={this.status}
         onMouseDown={this.handleHostMouseDown}
         onDragEnter={this.handleDragEnter}
@@ -1411,9 +1493,11 @@ export class MPlay3rApp {
           onChange={this.handleFileInputChange}
         />
 
+        {!this.headless && line}
+
         {this.headless ? (
           <slot />
-        ) : customThemeLayout && activeTheme ? (
+        ) : this.mini ? null : customThemeLayout && activeTheme ? (
           <div
             class="mp-slot --theme-root"
             key={activeTheme.key}
@@ -1429,6 +1513,8 @@ export class MPlay3rApp {
               hasPluginPanels={panelSlots.length > 0}
               showPluginPanel={Boolean(activePanel)}
               compact={this.compact}
+              miniLabel={this.miniOffered ? labels.reduce : ''}
+              takeFocus={this.miniFocus}
               isPortable={this.desktopInfo.isPortable}
               isDesktop={this.desktopInfo.isDesktop}
               alwaysOnTop={this.alwaysOnTop}

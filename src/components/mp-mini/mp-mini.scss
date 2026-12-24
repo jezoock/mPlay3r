@@ -1,0 +1,19 @@
+.mp-mini {
+  display: flex;
+  align-items: center;
+  height: 2.25rem;
+  padding-inline: 0.125rem;
+
+  > ds-trigger {
+    flex-shrink: 0;
+  }
+
+  &__name {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 0.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

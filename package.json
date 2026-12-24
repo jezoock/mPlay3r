@@ -46,17 +46,24 @@
       "types": "./dist/components/index.d.ts",
       "import": "./dist/components/index.js"
     },
+    "./components/*.js": {
+      "types": "./dist/components/*.d.ts",
+      "import": "./dist/components/*.js"
+    },
     "./plugin-sdk": {
       "types": "./dist/types/plugins/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs.js"
     },
     "./css/*": "./dist/css/*",
-    "./dist/*": "./dist/*"
+    "./scss/*": "./scss/*",
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist/",
-    "loader/"
+    "loader/",
+    "scss/"
   ],
   "scripts": {
     "start": "node scripts/dev.mjs",

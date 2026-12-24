@@ -231,18 +231,21 @@ export class MpSettings {
         {this.renderChoice('theme', 'Default', !active, () => pluginHost.chooseTheme(null))}
         {pluginHost.getThemes().map(({ key, name }) => this.renderChoice('theme', name, key === active, () => pluginHost.chooseTheme(key)))}
       </fieldset>,
-      <fieldset class="mp-settings__group">
-        <legend class="mp-settings__title">Colors</legend>
-        {PALETTES.map(({ id, name, swatch, accent }) =>
-          this.renderChoice(
-            'palette',
-            name,
-            id === this.palette,
-            () => void player.setPalette(id),
-            `linear-gradient(135deg, ${swatch} 50%, ${accent} 50%)`,
-          ),
-        )}
-      </fieldset>,
+      // With `inherit`, the page chooses the colors.
+      this.palette !== 'inherit' && (
+        <fieldset class="mp-settings__group">
+          <legend class="mp-settings__title">Colors</legend>
+          {PALETTES.map(({ id, name, swatch, accent }) =>
+            this.renderChoice(
+              'palette',
+              name,
+              id === this.palette,
+              () => void player.setPalette(id),
+              `linear-gradient(135deg, ${swatch} 50%, ${accent} 50%)`,
+            ),
+          )}
+        </fieldset>
+      ),
     ];
   }
 

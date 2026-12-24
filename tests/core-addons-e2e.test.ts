@@ -528,7 +528,7 @@ describe('PR #19 — End-to-End Core ↔ Addons Integration Suite', () => {
   });
 
   it('round-trips Rust-format ID3v2.3 UTF-16LE-with-BOM headers through TypeScript parseId3TagsFromBuffer()', () => {
-    // Matches exact byte layout produced by src-tauri/src/tags.rs (ID3v2.3 + UTF-16LE BOM 0x01 0xFF 0xFE).
+    // Matches exact byte layout produced by src-tauri/plugin/src/tags.rs (ID3v2.3 + UTF-16LE BOM 0x01 0xFF 0xFE).
     const makeFrame = (id: string, text: string): Uint8Array => {
       const payload = new Uint8Array(1 + 2 + text.length * 2);
       payload[0] = 0x01; // UTF-16 with BOM

@@ -1,5 +1,5 @@
 {
-  "about": "Files cited by a playlist chosen in the desktop application. The page asks for `asked` (src/core/playlist-io.ts and src/components/mplay3r-app/desktop-tracks.ts), and src-tauri/src/audio_grants.rs authorizes the same paths.",
+  "about": "Files cited by a playlist chosen in the desktop application. The page asks for `asked` (src/core/playlist-io.ts and src/components/mplay3r-app/desktop-tracks.ts), and src-tauri/plugin/src/audio_grants.rs authorizes the same paths.",
   "cases": [
     {
       "name": "M3U with relative, absolute and remote entries",

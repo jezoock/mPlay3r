@@ -11,6 +11,8 @@
 3. **Scoped CSS Token Theming**:
    - Built on `pkg:dot-stash/scss/engine`.
    - Each color scheme (`obsidian`, `slate`, `amber`, `emerald`, `sand`) overrides `--ds-color-*` and `--mp-*` tokens inside `[data-mp-palette='...']` and re-emits `@include ds-tokens(colorset, focus)`.
+   - `inherit` has no such scope: the class `--inherit` only gives `--mp-*` a role among the `--ds-color-*` of the page, and flattens the player (`_inherit.scss`). It is not in `PALETTES`, and the saved state keeps the last palette of the player itself.
+   - `scss/themes/minimal/host.scss` is for a page that compiles its own stylesheet: the partials read the engine without configuring it (only `_tokens.scss` does), and the images of the icons are written inside `.mp-app`.
    - `dist/css/minimal.css` never touches global `body` / heading tags, so `<mplay3r-app>` embeds cleanly into third-party web apps.
 
 ---
@@ -45,6 +47,19 @@
 - `authorized-paths.json` (`audio_grants.rs`), next to `state.json`, lists the files the user chose: in a dialog, in a folder, or cited by a playlist they opened. The page cannot write it. At start, before the page loads, it takes the paths of the saved playlist, unless the page put in it a file the user never chose. This covers the first start after an update, and a list which was lost. A missing file (unplugged disk) keeps its place.
 - Sharing folders on the network and writing tags in a file ask in a native window first (`confirm.rs`), which shows the real paths. An agreement lasts until the application closes; one given in less than 0.7 second, a key meant for the window underneath, is asked again. After a refusal, no window opens for 10 seconds, then twice as long each time, up to 10 minutes.
 - Portable mode auto-detection (`portable.flag`, adjacent `data/` folder, or `MPLAY3R_PORTABLE=1`): writes all state into `./data/state.json` next to the binary.
+
+---
+
+## Player on one line
+
+With `mini`, `<mplay3r-app>` renders `<mp-mini>` in the place of its interface. The engine and the playlist stay in `<mplay3r-app>`, so the sound goes on. `mini` belongs to the page: it is not in the saved state, and the button of the header which brings the line back only exists once the page has set it.
+
+- **Panels**: the methods which open one leave the line. A panel left open under the line counts as closed: the first call shows it.
+- **Settings window**: it opens over the line, which stays.
+- **Theme with a layout of its own**: the line replaces it. With the whole player, the line stays on top of the layout, which has no button to go back.
+- **Plugin slots**: not mounted, as in `compact`.
+
+What the page asks (`palette`, `showEqualizer`, `showPlaylist`, `compact`) wins over the saved state. These properties have no default value in their declaration: `componentWillLoad` sets it, which is how it knows what the page has given.
 
 ---
 

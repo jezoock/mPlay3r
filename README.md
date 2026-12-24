@@ -109,6 +109,33 @@ For completely custom UIs (and Phase 2 full-layout themes), add `headless`:
 </mplay3r-app>
 ```
 
+### One Line, with the Colors of Your Application
+
+```html
+<mplay3r-app mini palette="inherit"></mplay3r-app>
+```
+
+- **`mini`** reduces the player to one line, from 200 px wide: previous, play, next, the name of the track, and a button which shows the whole player in the same place. `toggleMini()` does it too, and `mpMiniChange` (`{ mini }`) tells the page. Opening a panel leaves the line. It belongs to the page and is never saved.
+- **`palette="inherit"`** takes the colors, fonts and radii of the dot-stash tokens of the page (`--ds-color-*`…). They may change at any time, for a dark mode for example. The Settings window then offers no color.
+- **`labels`** (property) gives the texts of the line, in English by default: `player.labels = { play: 'Lire', noTrack: 'Aucun morceau' }`. The names are `player`, `previous`, `play`, `pause`, `next`, `noTrack`, `expand` and `reduce`. The whole player stays in English.
+
+`palette`, `showEqualizer`, `showPlaylist` and `compact` win over the saved state when the page sets them, as attributes or as properties, before the player loads.
+
+### In a Stencil Application
+
+Install the package of a release: `npm install https://github.com/jezoock/mPlay3r/releases/download/v<version>/mplay3r-<version>.tgz`. If the application uses dot-stash, keep a single one with `"overrides": { "dot-stash": "$dot-stash" }`. One import, in any module, makes the build compile the player with the components of the application:
+
+```ts
+import 'mplay3r/components/mplay3r-app.js';
+```
+
+The stylesheet of the application needs the default theme of dot-stash, then the skin of the player. It adds no token, no icon and no rule outside the player, and uses the engine of dot-stash as the application has configured it. The `pkg:` URLs need the current API of Sass, with its `NodePackageImporter`.
+
+```scss
+@use 'pkg:dot-stash/scss/themes/default';
+@use 'pkg:mplay3r/scss/themes/minimal/host';
+```
+
 ---
 
 ## License

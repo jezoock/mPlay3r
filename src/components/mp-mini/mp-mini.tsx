@@ -57,7 +57,9 @@ export class MpMini {
             {track.artist && <span class="ds-visually-hidden"> — {track.artist}</span>}
           </span>
         ) : (
-          <span class="mp-mini__name --empty">{labels.noTrack}</span>
+          <span class="mp-mini__name --empty" title={labels.noTrack}>
+            {labels.noTrack}
+          </span>
         )}
         {this.renderButton(
           'toggleMini',

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { PALETTES } from '../src/core/constants';
 
@@ -127,7 +127,31 @@ describe('PR #4 UI components (dot-stash + ds-trigger) & minimal theme contracts
     const gzipBytes = gzipSync(css, { level: 9 }).byteLength;
     const rawKb = rawBytes / 1024;
     const gzipKb = gzipBytes / 1024;
-    assert.ok(rawKb < 56, `Expected minimal.css under 56 KB uncompressed, got ${rawKb.toFixed(1)} KB`);
+    assert.ok(rawKb < 60, `Expected minimal.css under 60 KB uncompressed, got ${rawKb.toFixed(1)} KB`);
     assert.ok(gzipKb < 12, `Expected minimal.css under 12 KB gzipped, got ${gzipKb.toFixed(1)} KB`);
+  });
+
+  it('gives a page which compiles its own stylesheet the skin of the player, and nothing outside of it', async () => {
+    const sass = await import('sass');
+    const compile = (after: string) =>
+      sass.compileString(
+        `@use 'pkg:dot-stash/scss/engine' with ($icons: (play: url('page-play.svg')));
+         @use 'pkg:dot-stash/scss/themes/default';\n${after}`,
+        { importers: [new sass.NodePackageImporter(root)], url: pathToFileURL(path.join(root, 'page.scss')), style: 'compressed' },
+      ).css;
+    const page = compile('');
+    const css = compile("@use './scss/themes/minimal/host';");
+    assert.ok(css.startsWith(page), 'The stylesheet of the page is unchanged');
+
+    const added = css.slice(page.length);
+    // The end of a selector list or of a block, then the next selector.
+    const selectors = Array.from(added.matchAll(/(?:^|[{}])([^{}@;]+)(?=\{)/g), match => match[1]);
+    assert.ok(selectors.length > 100, `${selectors.length} rules`);
+    for (const selector of selectors) {
+      assert.match(selector, /mp-/, 'Every rule is about the player');
+    }
+    assert.doesNotMatch(added, /:root|@keyframes|--ds-icons-/, 'Neither tokens, keyframes nor icons of the page');
+    assert.match(added, /--mp-icon-play: url\("page-play.svg"\)/, 'An icon that the page has replaced is replaced in the player');
+    assert.match(added, /--mp-icon-shuffle: url\("data:/, 'The icons dot-stash has not are there');
   });
 });

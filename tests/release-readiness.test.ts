@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-describe('PR #16 — Release v0.1.0 Readiness & GitHub Pages Workflow', () => {
+describe('Release Readiness & GitHub Pages Workflow', () => {
   it('passes scripts/check-release.mjs verifying version parity across TS, Rust, Tauri, and CHANGELOG', () => {
     const output = execFileSync(process.execPath, [path.join(root, 'scripts/check-release.mjs')], {
       encoding: 'utf8',

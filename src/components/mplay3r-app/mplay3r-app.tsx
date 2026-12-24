@@ -37,7 +37,6 @@ import type {
   RegisteredPluginTheme,
   TrackMetadataPatch,
 } from '../../plugins/types';
-import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
 import { runShortcut } from './keyboard';
 import { readLocalFile } from './local-files';
 import {
@@ -56,6 +55,9 @@ let instanceCounter = 0;
 
 /** Attributes of the markup that take precedence over the saved state. */
 const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
+
+/** Only the desktop application needs this code: the player of a web page never loads it. */
+const loadDesktopTracks = () => import('./desktop-tracks');
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -463,6 +465,7 @@ export class MPlay3rApp {
         if (!picked) {
           return undefined;
         }
+        const { locatePlaylistTracks } = await loadDesktopTracks();
         const entries = parsePlaylistContent(picked.content, picked.name);
         return { name: picked.name, ...(await locatePlaylistTracks(bridge, entries, picked.dir ?? '')) };
       });
@@ -1117,6 +1120,7 @@ export class MPlay3rApp {
     let restored = savedTracks;
     let notice = '';
     try {
+      const { relinkSavedTracks, resolveNativePaths } = await loadDesktopTracks();
       const files = await resolveNativePaths(
         bridge,
         savedTracks.map(track => track.filePath),

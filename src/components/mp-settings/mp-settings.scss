@@ -1,0 +1,164 @@
+// The rules stop at the elements of the window: the Store, its question and the settings of the plugins are inside too.
+.mp-settings {
+  // The browser keeps it within the page, with a margin.
+  width: 32rem;
+  height: 34rem;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--mp-border);
+  border-radius: 8px;
+  background-color: var(--mp-surface);
+  color: var(--mp-text);
+  font-size: 0.8125rem;
+
+  &::backdrop {
+    background-color: rgb(0 0 0 / 50%);
+  }
+
+  &__window {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  &__header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    > :last-child {
+      flex-shrink: 0;
+      margin-inline-start: auto;
+    }
+  }
+
+  &__window > &__header {
+    padding: 0.5rem 0.75rem 0.25rem 1rem;
+    font-size: 0.9375rem;
+  }
+
+  &__title {
+    margin: 0;
+    padding: 0;
+    font-size: inherit;
+    font-weight: 600;
+  }
+
+  &__tabs {
+    display: flex;
+    padding-inline: 0.5rem;
+    border-bottom: 1px solid var(--mp-border);
+
+    > button {
+      padding: 0.5rem 0.75rem;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: none;
+      color: var(--mp-text-muted);
+      font: inherit;
+      cursor: pointer;
+
+      &[aria-selected='true'] {
+        border-color: var(--ds-color-primary-base);
+        color: var(--mp-text);
+      }
+    }
+  }
+
+  &__panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.9rem;
+    min-height: 0;
+    padding: 1rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+
+    > p {
+      margin: 0;
+    }
+
+    > ds-trigger {
+      align-self: flex-start;
+    }
+  }
+
+  &__group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    > legend {
+      margin-bottom: 0.5rem;
+    }
+
+    input {
+      accent-color: var(--ds-color-primary-base);
+    }
+  }
+
+  &__choice {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+  }
+
+  &__swatch {
+    width: 1.05rem;
+    height: 1.05rem;
+    border: 1px solid var(--mp-border);
+    border-radius: 50%;
+  }
+
+  &__keys {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: 0.35rem 1rem;
+    margin: 0;
+
+    div {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    dt {
+      min-width: 3rem;
+      font-weight: 600;
+    }
+
+    dd {
+      margin: 0;
+    }
+  }
+
+  &__card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--mp-border);
+    border-radius: 6px;
+    background-color: var(--mp-bg);
+  }
+
+  &__error {
+    margin: 0;
+    color: color-mix(in sRGB, var(--ds-color-status-error) 60%, var(--mp-text));
+  }
+
+  // One scroll bar, that of the window.
+  .mp-store {
+    margin: -1rem;
+    border: 0;
+  }
+
+  .mp-store__list {
+    max-height: none;
+  }
+}

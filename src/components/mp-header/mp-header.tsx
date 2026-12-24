@@ -1,6 +1,4 @@
 import { Component, h, Host, Prop } from '@stencil/core';
-import { PALETTES } from '../../core';
-import type { PaletteId } from '../../core';
 
 /**
  * Minimalist header bar for mPlay3r.
@@ -12,10 +10,9 @@ import type { PaletteId } from '../../core';
 })
 export class MpHeader {
   @Prop() playerTarget!: string;
-  @Prop() palette: PaletteId = 'obsidian';
   @Prop() showEqualizer = false;
   @Prop() showPlaylist = true;
-  @Prop() showStore = false;
+  @Prop() showSettings = false;
   @Prop() hasPluginPanels = false;
   @Prop() showPluginPanel = false;
   @Prop() compact = false;
@@ -36,26 +33,6 @@ export class MpHeader {
               Portable
             </ds-badge>
           )}
-        </div>
-
-        <div class="mp-header__palettes" role="group" aria-label="Color palette">
-          {PALETTES.map(item => {
-            const isActive = item.id === this.palette;
-            return (
-              <ds-trigger
-                key={item.id}
-                mods={isActive ? 'mp-swatch,active' : 'mp-swatch'}
-                target={this.playerTarget}
-                action={`setPalette:${JSON.stringify([item.id])}`}
-                label={`Switch to ${item.name} color scheme`}
-                aria-pressed={isActive ? 'true' : 'false'}
-                style={{
-                  '--mp-swatch-bg': item.swatch,
-                  '--mp-swatch-accent': item.accent,
-                }}
-              />
-            );
-          })}
         </div>
 
         <div class="mp-header__toggles" role="group" aria-label="Panels">
@@ -81,16 +58,6 @@ export class MpHeader {
             <span>PL</span>
           </ds-trigger>
 
-          <ds-trigger
-            mods={this.showStore && !this.compact ? 'mp-pill,active' : 'mp-pill'}
-            target={this.playerTarget}
-            action="toggleStore"
-            label="Toggle plugin store"
-            aria-pressed={this.showStore && !this.compact ? 'true' : 'false'}
-          >
-            <span>Store</span>
-          </ds-trigger>
-
           {this.hasPluginPanels && (
             <ds-trigger
               mods={this.showPluginPanel && !this.compact ? 'mp-pill,active' : 'mp-pill'}
@@ -102,6 +69,18 @@ export class MpHeader {
               <span>EXT</span>
             </ds-trigger>
           )}
+
+          <ds-trigger
+            class="mp-header__settings"
+            mods={this.showSettings ? 'mp-pill,active' : 'mp-pill'}
+            target={this.playerTarget}
+            action="toggleSettings"
+            label="Settings"
+            aria-haspopup="dialog"
+          >
+            <ds-icon type="cog" />
+            <span>Settings</span>
+          </ds-trigger>
 
           <ds-trigger
             mods={this.compact ? 'mp-icon,active' : 'mp-icon'}

@@ -192,6 +192,10 @@ Une pull request par sujet :
 - **Playlists `file://`** : [#22](https://github.com/jezoock/mPlay3r/pull/22).
 - **Message de refus de l'addon `library-share`** : [mPlay3r-addons#12](https://github.com/jezoock/mPlay3r-addons/pull/12).
 
+### Ajouté ensuite
+
+- **Fenêtre Settings.** Demandée après l'audit, sur le même modèle de fiche : [18 Fenêtre Settings](taches/18-fenetre-settings.md) (`opus`, `medium`).
+
 ### Non essayé
 
 Firefox, Safari, macOS, un lecteur d'écran, et l'application elle-même sous Windows : seuls ses tests Rust y tournent.

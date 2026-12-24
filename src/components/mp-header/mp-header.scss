@@ -4,9 +4,9 @@
   justify-content: space-between;
   gap: 0.75rem;
   flex-wrap: wrap;
+  container-type: inline-size;
 
   &__brand,
-  &__palettes,
   &__toggles,
   &__win-controls {
     display: flex;
@@ -19,5 +19,12 @@
     padding-inline-start: 0.35rem;
     margin-inline-start: 0.15rem;
     border-inline-start: 1px solid var(--mp-border);
+  }
+
+  // The icon is enough where all the buttons of the desktop application would not fit.
+  @container (width < 26rem) {
+    &__settings span {
+      display: none;
+    }
   }
 }

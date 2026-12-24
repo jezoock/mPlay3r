@@ -208,9 +208,13 @@ test('works with the keyboard alone, away from the shortcuts of the player', asy
   await waitFor(() => page.evaluate(() => Boolean(document.activeElement.closest('.mp-store__card-controls'))), {
     message: 'the focus was lost',
   });
-  // The shortcuts are back.
+  // The Settings window, still open, keeps the shortcuts away as well. They are back once it is closed.
   await page.evaluate(() => document.activeElement.blur());
   await page.locator('mp-store .mp-store__heading').click();
+  await page.keyboard.press('m');
+  assert.equal((await callPlayer(page, 'getState')).muted, false);
+  await page.keyboard.press('Escape');
+  await page.locator('mp-settings').waitFor({ state: 'detached' });
   await page.locator('mplay3r-app').getByRole('listitem', { name: 'A' }).focus();
   await page.keyboard.press('m');
   await waitForState(page, s => s.muted);
@@ -240,7 +244,11 @@ test('closing the panel, moving or removing the player is a refusal', async t =>
     await dialog(page).waitFor({ state: 'detached' });
     await page.waitForTimeout(200);
     assert.deepEqual(await ran(page), [], name);
-    // The page answers again, keyboard included.
+    // The page answers again, keyboard included, once the Settings window is closed as well.
+    if (await page.locator('mp-store').count()) {
+      await callPlayer(page, 'toggleStore');
+      await page.locator('mp-store').waitFor({ state: 'detached' });
+    }
     assert.equal(
       await page.evaluate(() => {
         let seen = false;
@@ -266,7 +274,7 @@ test('is readable on every palette and on a small screen', async t => {
   await page.locator('dialog.mp-store__consent button:enabled').nth(1).waitFor();
   for (const palette of ['obsidian', 'slate', 'amber', 'emerald', 'sand']) {
     await callPlayer(page, 'setPalette', [palette]);
-    await page.locator(`[data-mp-palette="${palette}"] dialog`).waitFor();
+    await page.locator(`[data-mp-palette="${palette}"] dialog.mp-store__consent`).waitFor();
     const ratios = await page.evaluate(() => {
       const luminance = color => {
         const [r, g, b] = color.match(/[\d.]+/g).map(value => {

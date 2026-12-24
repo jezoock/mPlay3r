@@ -143,7 +143,7 @@ const checks = [
       ...MPLAY3R_COMPONENTS,
       ...USED_DS_COMPONENTS,
     ]),
-    maxGzipKb: 75,
+    maxGzipKb: 80,
   },
   { metric: measureDirJs('www/build lazy collection', 'www/build'), maxGzipKb: 130 },
   { metric: measureDirJs('dist/mplay3r lazy collection', 'dist/mplay3r'), maxGzipKb: 130 },

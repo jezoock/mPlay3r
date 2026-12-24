@@ -48,6 +48,15 @@
 
 ---
 
+## Settings window
+
+`<mp-settings>` is a modal `<dialog>` rendered by `<mplay3r-app>` next to the interface, not inside it: it opens over any theme, but not in `headless` mode. It holds the Store (`toggleStore`, `showStore` and `show-store` open it on this tab). On desktop, the player is at least as tall as this window while it is open, since the native window has the size of the player.
+
+- **Settings of a plugin**: `ctx.registerSlot({ id, slot: 'settings', mount })`, with the `ui-slot` permission, mounts in the card of the plugin. `mount` runs each time the "Plugins" tab is displayed, and its cleanup function when it is left. Versions up to 0.2.0 accept this slot and never mount it.
+- **Interface**: the choice of the user is kept next to the list of plugins (`mplay3r.plugins.v1.theme`), like all that concerns them, and shared by the players of an origin. A theme installed or enabled by the user is displayed and becomes the choice. A plugin which starts with the player, is provided by the page or is updated never replaces it: what it asks through `setActiveTheme()` meanwhile is ignored. If the theme chosen is missing, the default interface is used.
+
+---
+
 ## Trust in plugins
 
 A plugin is JavaScript loaded in the page of the player. **Permissions do not isolate it.** They describe what it means to do, and limit the API it receives (`ctx`): without `playback-control`, `ctx.playback.play()` fails; without `track-metadata`, tracks come without the path of local files. Nothing stops the code from going around this API: it can read the page and its storage, use `fetch`, and call the commands of the desktop application.

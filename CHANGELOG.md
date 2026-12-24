@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Settings window**: a "Settings" button replaces "Store" and the color swatches in the header. One window gathers the application (time display, playback speed, shortcuts, about), the theme (interface and colors), the plugins with their own settings (new `settings` slot) and the Store. It also opens over themes which replace the whole interface, and the interface you choose is kept for the next start. New `toggleSettings(tab?)` and `show-settings`; `toggleStore()` and `show-store` open it on the Store.
+
 ### Changed
 
 - **License**: mPlay3r moves from the MIT License to the [PolyForm Noncommercial License 1.0.0](LICENSE). Using, changing and sharing it stay free for noncommercial purposes, and commercial use is no longer permitted. Versions up to 0.2.0 stay under the MIT License. The web build now includes the license text.

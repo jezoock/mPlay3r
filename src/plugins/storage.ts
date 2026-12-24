@@ -3,6 +3,7 @@ import { validatePluginManifest } from './validation';
 
 const STORAGE_PREFIX = 'mplay3r.plugins.v1.';
 const REGISTRY_KEY = 'registry';
+const THEME_KEY = 'theme';
 const LOCK_NAME = 'mplay3r-plugins';
 
 /** Pluggable persistence backend for plugin state and per-plugin scoped storage. */
@@ -145,6 +146,24 @@ export async function loadPluginRegistry(backend: PluginStorageBackend): Promise
 export async function savePluginRegistry(backend: PluginStorageBackend, registry: PersistedPluginRegistry): Promise<void> {
   try {
     await backend.setItem(REGISTRY_KEY, JSON.stringify(registry));
+  } catch {
+    // Ignore storage quota errors cleanly.
+  }
+}
+
+/** The interface chosen by the user: the key of a theme, `null` for the default one, `undefined` before any choice. */
+export async function loadThemeChoice(backend: PluginStorageBackend): Promise<string | null | undefined> {
+  try {
+    const choice = JSON.parse((await backend.getItem(THEME_KEY)) ?? '0') as unknown;
+    return choice === null || typeof choice === 'string' ? choice : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function saveThemeChoice(backend: PluginStorageBackend, choice: string | null): Promise<void> {
+  try {
+    await backend.setItem(THEME_KEY, JSON.stringify(choice));
   } catch {
     // Ignore storage quota errors cleanly.
   }

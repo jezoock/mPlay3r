@@ -627,6 +627,75 @@ describe('PR #7 Plugin SDK & permission-checked PluginHost', () => {
       assert.deepEqual(notifications, []);
     });
 
+    it('keeps the interface chosen by the user, whatever a plugin asks while it starts', async () => {
+      const { adapter } = createMockAdapter();
+      const backend = createMemoryPluginStorage();
+      const bundles = createMemoryBundles();
+      const theme = (id: string, startWith?: (host: PluginHost) => string | null) => (host: PluginHost) => ({
+        manifest: makeManifest({ id, permissions: ['theme'] }),
+        async activate(ctx: PluginContext) {
+          ctx.registerTheme({ id: 'x', name: id });
+          await settle();
+          if (startWith) {
+            host.setActiveTheme(startWith(host));
+          }
+        },
+      });
+      const plugins = [theme('one', () => 'one:x'), theme('two'), theme('three', () => null)];
+      /** A start of the player, on a page which provides these plugins. */
+      const start = async () => {
+        const host = new PluginHost(adapter, backend, { bundles });
+        for (const plugin of plugins) {
+          await host.install(plugin(host));
+        }
+        return host;
+      };
+      const active = (host: PluginHost) => host.getActiveTheme()?.key ?? null;
+
+      // Nothing chosen yet: the plugins decide, and it is not kept.
+      let host = await start();
+      assert.deepEqual([active(host), await backend.getItem('theme')], [null, null]);
+      host.chooseTheme('two:x');
+      host = await start();
+      assert.equal(active(host), 'two:x');
+      host.setActiveTheme('missing:x');
+      assert.equal(active(host), 'two:x');
+      // Once started, a plugin speaks for the user who clicks in it.
+      host.setActiveTheme(null);
+      host = await start();
+      assert.equal(active(host), null);
+
+      host.chooseTheme('two:x');
+      await host.disable('two');
+      assert.equal(active(host), null);
+      host = await start();
+      assert.equal(active(host), null, 'no other theme takes the place of the missing one');
+      await host.enable('two');
+      assert.equal(active(host), 'two:x');
+
+      // Installed by the user, a theme is displayed and kept; updated, it does not come back by itself.
+      const source = { origin: 'local' as const, bytes: new TextEncoder().encode('// code') };
+      await host.install(theme('four')(host), { source });
+      assert.deepEqual([active(host), await backend.getItem('theme')], ['four:x', '"four:x"']);
+      host.chooseTheme(null);
+      await host.install(theme('four')(host), { source, replace: true });
+      assert.equal(active(host), null);
+    });
+
+    it('ignores a damaged choice of interface', async () => {
+      const { adapter } = createMockAdapter();
+      for (const saved of ['{', '{}', '12']) {
+        const backend = createMemoryPluginStorage();
+        await backend.setItem('theme', saved);
+        const host = new PluginHost(adapter, backend);
+        await host.install({
+          manifest: makeManifest({ permissions: ['theme'] }),
+          activate: ctx => void ctx.registerTheme({ id: 'x', name: 'X' }),
+        });
+        assert.equal(host.getActiveTheme()?.id, 'x', saved);
+      }
+    });
+
     it('two hosts sharing the storage do not lose the changes of each other', async () => {
       const { adapter } = createMockAdapter();
       const backend = createMemoryPluginStorage();

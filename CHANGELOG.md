@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Missing files (desktop)**: tracks whose file is not found, at start or in an imported playlist, stay in the playlist with a "Not found" badge instead of being dropped. Playback skips them. Clicking one looks for all of them again, for example once their disk is plugged in.
+
 ### Fixed
 
 - **Playback status**: skipping quickly or pausing while loading no longer shows an error, a track added without playing no longer stays in `loading`, an invalid source is reported once, a refused autoplay is reported, and non-finite volume, balance or equalizer values are ignored.

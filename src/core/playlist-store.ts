@@ -107,13 +107,16 @@ export class PlaylistStore {
         filePath: input.filePath,
         fileName: input.fileName,
         isObjectUrl: input.isObjectUrl,
+        missing: input.missing,
       };
       this.tracks.push(track);
       added.push(track);
     }
 
-    if (this.currentIndex === -1 && this.tracks.length > 0) {
-      this.currentIndex = 0;
+    // A missing track is current only for want of another one.
+    const current = this.getCurrentTrack();
+    if (this.tracks.length > 0 && (!current || current.missing)) {
+      this.currentIndex = this.findPresent(Math.max(this.currentIndex, 0));
     }
     if (this.shuffle) {
       this.rebuildShuffleOrder(this.currentIndex);
@@ -143,7 +146,7 @@ export class PlaylistStore {
     } else if (index < this.currentIndex) {
       this.currentIndex -= 1;
     } else if (wasCurrent) {
-      this.currentIndex = Math.min(index, this.tracks.length - 1);
+      this.currentIndex = this.findPresent(Math.min(index, this.tracks.length - 1));
     }
 
     if (this.shuffle) {
@@ -248,8 +251,12 @@ export class PlaylistStore {
     return next;
   }
 
-  /** Computes the next track (used by both user Next click and automatic track-ended transition). */
+  /** Computes the next track (used by both user Next click and automatic track-ended transition). Skips the missing ones. */
   next(autoAdvance = false): NavigationResult {
+    return this.skipMissing(() => this.stepForward(autoAdvance));
+  }
+
+  private stepForward(autoAdvance: boolean): NavigationResult {
     if (this.tracks.length === 0) {
       return { action: 'none', track: null, index: -1 };
     }
@@ -294,9 +301,13 @@ export class PlaylistStore {
 
   /**
    * Classic Winamp Previous behavior:
-   * if playback is past 3 seconds, restart the current track; otherwise jump to the previous track.
+   * if playback is past 3 seconds, restart the current track; otherwise jump to the previous track. Skips the missing ones.
    */
   previous(currentTime = 0): NavigationResult {
+    return this.skipMissing(() => this.stepBack(currentTime));
+  }
+
+  private stepBack(currentTime: number): NavigationResult {
     if (this.tracks.length === 0) {
       return { action: 'none', track: null, index: -1 };
     }
@@ -333,6 +344,32 @@ export class PlaylistStore {
     }
 
     return { action: 'restart', track: this.getCurrentTrack(), index: this.currentIndex };
+  }
+
+  /** Repeats `step` until it leads to a file which is there. Without any in this direction, the current track stays. */
+  private skipMissing(step: () => NavigationResult): NavigationResult {
+    const start = this.currentIndex;
+    let result = step();
+    if (!result.track?.missing) {
+      return result;
+    }
+    for (let left = this.tracks.length; left > 0 && result.track?.missing; left -= 1) {
+      result = step();
+    }
+    if (result.track && !result.track.missing) {
+      return result;
+    }
+    const track = this.selectTrack(start);
+    // Back at the first track, a player starts again the one it has.
+    return result.action === 'restart' && track && !track.missing
+      ? { action: 'restart', track, index: start }
+      : { action: 'stop', track: null, index: start };
+  }
+
+  /** The first track from `index` on whose file is there, else the first one of the playlist, else `index` itself. */
+  private findPresent(index: number): number {
+    const from = (start: number) => this.tracks.findIndex((track, position) => position >= start && !track.missing);
+    return [from(index), from(0)].find(position => position >= 0) ?? index;
   }
 
   private rebuildShuffleOrder(anchorIndex: number): void {

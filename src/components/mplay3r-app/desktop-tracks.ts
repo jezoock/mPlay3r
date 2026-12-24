@@ -1,5 +1,5 @@
 /** The files behind the tracks of the desktop application: imported playlists, and the playlist saved at the last run. */
-import type { DesktopAudioFile, PlatformBridge, TrackInput } from '../../core';
+import type { DesktopAudioFile, PlatformBridge, Track, TrackInput } from '../../core';
 
 /** Playlist entries that are addresses, not file paths. */
 const URL_ENTRY = /^((https?|blob|data|file|mplay3r):|[a-z][a-z0-9+.-]+:\/\/)/i;
@@ -74,29 +74,40 @@ export async function locatePlaylistTracks(bridge: PlatformBridge, entries: Trac
     return dir && !URL_ENTRY.test(entry.src) ? toNativePath(entry.src, dir) : undefined;
   });
   const files = await resolveNativePaths(bridge, paths);
-  let missing = 0;
   const tracks = entries.map((entry, index) => {
     const path = paths[index];
-    if (!path) {
-      return entry;
-    }
-    const file = files.get(path);
-    if (!file) {
-      missing += 1;
-    }
-    return { ...entry, src: file?.url ?? path, filePath: file?.path ?? path };
+    return path ? { ...entry, ...locate(path, files.get(path)) } : entry;
   });
-  return { tracks, missing };
+  return { tracks, missing: countMissing(tracks) };
 }
 
-/** Gives the saved tracks the address of their files for this run. Those whose file was not found are dropped. */
-export function relinkSavedTracks(savedTracks: TrackInput[], files: Map<string, DesktopAudioFile>) {
-  const tracks = savedTracks.flatMap(track => {
-    if (!track.filePath) {
-      return [track];
+/** Where a track is for this run. Without its file, it keeps the path which will find it again. */
+const locate = (path: string, file?: DesktopAudioFile) =>
+  file ? { src: file.url, filePath: file.path } : { src: path, filePath: path, missing: true };
+
+const countMissing = (tracks: TrackInput[]) => tracks.filter(track => track.missing).length;
+
+/** Gives the saved tracks the address of their files for this run. Those whose file was not found are marked. */
+export async function relinkSavedTracks(bridge: PlatformBridge, savedTracks: TrackInput[]) {
+  const files = await resolveNativePaths(
+    bridge,
+    savedTracks.map(track => track.filePath),
+  );
+  const tracks = savedTracks.map(track => (track.filePath ? { ...track, ...locate(track.filePath, files.get(track.filePath)) } : track));
+  return { tracks, missing: countMissing(tracks) };
+}
+
+/** Looks again for the files of the tracks marked as missing. The tracks found are changed in place. */
+export async function findMissingTracks(bridge: PlatformBridge, tracks: Track[]): Promise<void> {
+  const missing = tracks.filter(track => track.missing);
+  const files = await resolveNativePaths(
+    bridge,
+    missing.map(track => track.filePath),
+  );
+  for (const track of missing) {
+    const file = files.get(track.filePath ?? '');
+    if (file) {
+      Object.assign(track, { src: file.url, filePath: file.path, missing: undefined });
     }
-    const file = files.get(track.filePath);
-    return file ? [{ ...track, src: file.url, filePath: file.path }] : [];
-  });
-  return { tracks, missing: savedTracks.length - tracks.length };
+  }
 }

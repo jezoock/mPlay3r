@@ -37,7 +37,6 @@ import type {
   RegisteredPluginTheme,
   TrackMetadataPatch,
 } from '../../plugins/types';
-import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
 import { runShortcut } from './keyboard';
 import { readLocalFile } from './local-files';
 import {
@@ -56,6 +55,9 @@ let instanceCounter = 0;
 
 /** Attributes of the markup that take precedence over the saved state. */
 const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
+
+/** Only the desktop application needs this code: the player of a web page never loads it. */
+const loadDesktopTracks = () => import('./desktop-tracks');
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -241,6 +243,10 @@ export class MPlay3rApp {
       await this.openFilePicker();
       return;
     }
+    if (active.missing) {
+      await this.playTrack(active.id);
+      return;
+    }
     await this.engine.play(active.src);
     updateMediaSessionMetadata(this, active);
   }
@@ -351,7 +357,13 @@ export class MPlay3rApp {
 
   @Method()
   async playTrack(indexOrId: number | string): Promise<void> {
-    const track = this.playlist.selectTrack(indexOrId);
+    const tracks = this.playlist.getTracks();
+    const asked = typeof indexOrId === 'number' ? tracks[indexOrId] : tracks.find(item => item.id === indexOrId);
+    if (!asked || (asked.missing && !(await this.findAgain(asked)))) {
+      return;
+    }
+    // The playlist may have changed during the search.
+    const track = this.playlist.selectTrack(this.playlist.getTracks().indexOf(asked));
     if (!track) {
       return;
     }
@@ -365,23 +377,25 @@ export class MPlay3rApp {
 
   @Method()
   async addTracks(inputs: TrackInput[], autoplayIfEmpty = false): Promise<Track[]> {
-    const wasEmpty = this.playlist.getTracks().length === 0;
+    const previous = this.playlist.getCurrentTrack();
     const added = this.playlist.addTracks(inputs);
     if (added.length === 0) {
       return [];
     }
     this.syncPlaylistView();
     this.persistence.schedule();
-    if (wasEmpty) {
-      const first = this.playlist.getCurrentTrack();
-      if (first) {
-        this.emitTrackChange(first, 0);
-        if (autoplayIfEmpty) {
-          await this.engine.play(first.src);
-          updateMediaSessionMetadata(this, first);
-        } else {
-          this.engine.loadSource(first.src);
-        }
+    // The playlist was empty, or had nothing but missing files.
+    const first = this.playlist.getCurrentTrack();
+    if (first && first !== previous) {
+      this.emitTrackChange(first, this.currentIndex);
+      if (first.missing) {
+        return added;
+      }
+      if (autoplayIfEmpty) {
+        await this.engine.play(first.src);
+        updateMediaSessionMetadata(this, first);
+      } else {
+        this.engine.loadSource(first.src);
       }
     }
     return added;
@@ -463,6 +477,7 @@ export class MPlay3rApp {
         if (!picked) {
           return undefined;
         }
+        const { locatePlaylistTracks } = await loadDesktopTracks();
         const entries = parsePlaylistContent(picked.content, picked.name);
         return { name: picked.name, ...(await locatePlaylistTracks(bridge, entries, picked.dir ?? '')) };
       });
@@ -519,7 +534,7 @@ export class MPlay3rApp {
 
     if (wasCurrent) {
       this.emitTrackChange(nextTrack, this.currentIndex);
-      if (!nextTrack) {
+      if (!nextTrack || nextTrack.missing) {
         await this.stop();
         this.duration = 0;
         this.showTime();
@@ -1117,17 +1132,14 @@ export class MPlay3rApp {
     let restored = savedTracks;
     let notice = '';
     try {
-      const files = await resolveNativePaths(
-        bridge,
-        savedTracks.map(track => track.filePath),
-      );
-      const { tracks, missing } = relinkSavedTracks(savedTracks, files);
+      const { relinkSavedTracks } = await loadDesktopTracks();
+      const { tracks, missing } = await relinkSavedTracks(bridge, savedTracks);
       restored = tracks;
       if (missing) {
         notice = `${plural(missing, 'saved track')} ${missing === 1 ? 'was' : 'were'} not found.`;
       }
     } catch (error) {
-      // The tracks are kept as they are: dropping them would erase them from the saved playlist.
+      // The tracks are kept as they are.
       notice = `Unable to check the saved tracks: ${errorText(error)}`;
     }
     if (session !== this.session) {
@@ -1140,6 +1152,28 @@ export class MPlay3rApp {
     if (notice) {
       void this.notify(notice, 'warning');
     }
+  }
+
+  /** Looks again for the missing files: their disk may be back. Tells whether `asked` is there, and still the one to play. */
+  private async findAgain(asked: Track): Promise<boolean> {
+    const session = this.session;
+    const current = this.playlist.getCurrentTrack();
+    const bridge = this.getPlatform();
+    if (bridge) {
+      const tracks = this.playlist.getTracks();
+      await loadDesktopTracks()
+        .then(({ findMissingTracks }) => findMissingTracks(bridge, tracks))
+        .catch(() => undefined);
+    }
+    if (session !== this.session) {
+      return false;
+    }
+    this.syncPlaylistView();
+    if (asked.missing) {
+      void this.notify(`"${asked.title}" was not found.`, 'warning');
+      return false;
+    }
+    return this.playlist.getCurrentTrack() === current;
   }
 
   private getPlatform(): PlatformBridge | undefined {

@@ -61,7 +61,7 @@ test('a player with the bridge of the plugin uses its commands, and leaves the w
   assert.equal(restored.tracks[0].filePath, '/music/a.mp3');
   assert.ok(restored.tracks[0].src.startsWith(harness.server.origin));
 
-  await callPlayer(page, 'openFiles');
+  await callPlayer(page, 'openFilePicker');
   await waitForState(page, state => state.tracks.length === 2);
   await tauri.waitForCall('plugin:mplay3r|save_persisted_state');
   const { json } = tauri.callsTo('plugin:mplay3r|save_persisted_state').at(-1).args;
@@ -72,6 +72,6 @@ test('a player with the bridge of the plugin uses its commands, and leaves the w
 
   const refused = tauri.calls.map(call => call.cmd).filter(cmd => !cmd.startsWith('plugin:mplay3r|') || cmd.includes('window'));
   assert.deepEqual(refused, []);
-  assert.equal(await page.evaluate(() => localStorage.getItem('mplay3r.state.v1')), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('mplay3r:state:v1')), null);
   assert.equal(await page.locator('.mp-desktop-frameless, .--frameless, [data-tauri-drag-region], .mp-header__win-controls').count(), 0);
 });

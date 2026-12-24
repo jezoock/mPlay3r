@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   closeDesktopWindow,
   createTauriPlatformBridge,
+  createTauriPluginBridge,
   getDefaultPlatformBridge,
   getDesktopAppInfo,
   getLanShareStatus,
@@ -241,6 +242,65 @@ describe('PR #6, PR #18 & PR #20 Tauri v2 desktop bridge, frameless window, LAN 
       tags: { title: 'Voyager', artist: 'Daft Punk' },
     });
     assert.deepEqual(calls[15].args, { width: 544, height: 380 });
+  });
+
+  it('gives another application the commands of the plugin, with the permission each one needs and without the window', async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    installMockTauri(async (cmd, args) => {
+      calls.push({ cmd, args });
+      return null;
+    });
+    const bridge = createTauriPluginBridge();
+    assert.equal(bridge.isDesktop(), true);
+
+    const used = async (task: () => Promise<unknown> | undefined) => {
+      const start = calls.length;
+      await task();
+      return calls.slice(start).map(({ cmd }) => cmd.replace(/^plugin:mplay3r\|/, ''));
+    };
+    const player = [
+      ...(await used(() => bridge.getAppInfo())),
+      ...(await used(() => bridge.pickAudioFiles())),
+      ...(await used(() => bridge.pickAudioFolder())),
+      ...(await used(() => bridge.resolveAudioPaths(['/a.mp3']))),
+      ...(await used(() => bridge.pickPlaylistFile())),
+      ...(await used(() => bridge.savePlaylistFile('#EXTM3U\n'))),
+      ...(await used(() => bridge.storage?.load())),
+      ...(await used(() => bridge.storage?.save('{}'))),
+    ];
+    const lanConfig = { serverName: 'A', port: 0, bindAddress: '', sharedFolders: [], pin: '123456', bearerToken: 'token' };
+    const lan = [
+      ...(await used(() => bridge.startLanShareServer?.(lanConfig))),
+      ...(await used(() => bridge.stopLanShareServer?.())),
+      ...(await used(() => bridge.getLanShareStatus?.())),
+    ];
+    const tags = await used(() => bridge.writeAudioTags?.('/a.mp3', { title: 'New' }));
+    assert.deepEqual(await used(() => bridge.resolveAudioPaths([])), []);
+
+    assert.ok(calls.every(({ cmd }) => cmd.startsWith('plugin:mplay3r|')));
+    assert.deepEqual(
+      calls.filter(({ args }) => args).map(({ args }) => args),
+      [
+        { paths: ['/a.mp3'] },
+        { content: '#EXTM3U\n', defaultName: 'playlist.m3u8' },
+        { json: '{}' },
+        { config: lanConfig },
+        { path: '/a.mp3', tags: { title: 'New' } },
+      ],
+    );
+    for (const name of ['startWindowDrag', 'minimizeWindow', 'closeWindow', 'toggleAlwaysOnTop', 'resizeWindowToContent'] as const) {
+      assert.equal(bridge[name], undefined, name);
+    }
+
+    const toml = fs.readFileSync(path.join(root, 'src-tauri/plugin/permissions/default.toml'), 'utf8');
+    const strings = (list?: string) => [...(list ?? '').matchAll(/"([^"]+)"/g)].map(([, value]) => value);
+    const [defaults, ...permissions] = toml.split('[[permission]]');
+    const allowed = Object.fromEntries(
+      permissions.map(text => [/identifier = "([^"]+)"/.exec(text)?.[1], strings(/commands\.allow = \[([^\]]*)\]/.exec(text)?.[1])]),
+    );
+    // LAN sharing opens a port and tags change files: the application chooses to give them.
+    assert.deepEqual(strings(/permissions = \[([^\]]*)\]/.exec(defaults)?.[1]), ['allow-player']);
+    assert.deepEqual(allowed, { 'allow-player': player, 'allow-lan-sharing': lan, 'allow-write-tags': tags });
   });
 
   it('ships valid frameless transparent Tauri v2 configuration, least-privilege capabilities, icons, and size-optimized Cargo profile', () => {

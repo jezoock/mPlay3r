@@ -155,6 +155,32 @@ export function createTauriPlatformBridge(): PlatformBridge {
   };
 }
 
+/**
+ * Creates the `PlatformBridge` of another Tauri application, which has the `tauri-plugin-mplay3r` plugin: to be given to the
+ * `platform` property of the player. The window stays the application's.
+ */
+export function createTauriPluginBridge(): PlatformBridge {
+  const invoke = <T>(cmd: string, args?: Record<string, unknown>) => invokeTauri<T>(`plugin:mplay3r|${cmd}`, args);
+  return {
+    isDesktop: isDesktopRuntime,
+    storage: {
+      load: () => invoke<string>('load_persisted_state'),
+      save: async json => void (await invoke('save_persisted_state', { json })),
+    },
+    getAppInfo: async () => (await invoke<DesktopAppInfo>('get_app_info')) ?? { isDesktop: false, isPortable: false },
+    pickAudioFiles: () => invoke('pick_audio_files'),
+    pickAudioFolder: () => invoke('pick_audio_folder'),
+    resolveAudioPaths: async paths => (paths.length ? invoke('resolve_audio_paths', { paths }) : []),
+    pickPlaylistFile: () => invoke('pick_playlist_file'),
+    savePlaylistFile: async (content, defaultName = 'playlist.m3u8') =>
+      Boolean(await invoke('save_playlist_file', { content, defaultName })),
+    startLanShareServer: config => invoke('start_lan_share_server', { config }),
+    stopLanShareServer: async () => Boolean(await invoke('stop_lan_share_server')),
+    getLanShareStatus: () => invoke('get_lan_share_status'),
+    writeAudioTags: (path, tags) => invoke('write_audio_tags', { path, tags }),
+  };
+}
+
 /** Creates a `StorageAdapter` persisting JSON state in Tauri's portable `./data/` or OS config directory. */
 export function createTauriStorageAdapter(): StorageAdapter {
   return {

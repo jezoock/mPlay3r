@@ -73,9 +73,6 @@ Faite avant le lancement, sur le commit `8c33888` de `jezoock/mPlay3r-addons` (1
 
 Un plugin accepté garde tous les droits de la page : lire la playlist et les chemins par d'autres voies, modifier les autres plugins, envoyer des données, répondre lui-même à la fenêtre du Store. Seules les fenêtres natives lui échappent. Voir « Trust in plugins » dans `docs/ARCHITECTURE.md`.
 
-À traiter à part :
+Les trois points laissés à part (chemins réseau sous Windows, message de refus de l'addon `library-share`, playlists `file://`) sont traités : voir [Traité depuis](../README.md#traité-depuis).
 
-- **Windows, antérieur à l'audit.** `resolve_audio_paths`, `write_audio_tags` et `start_lan_share_server` consultent le chemin reçu avant de le refuser ou de demander l'accord. Une adresse réseau (`\\serveur\partage`) peut alors faire envoyer les identifiants Windows à ce serveur. À corriger dans les trois commandes à la fois, avec un essai sous Windows.
-- **Addon `library-share`.** Après un refus, il affiche seulement « Start failed » : il attend une `Error` et reçoit un texte.
-- **Playlists `file://`.** Le côté Rust les autorise, mais la page ne les ouvre pas encore.
-- **Non essayé** : Windows et macOS, dont l'aspect des fenêtres natives et le déplacement de la fenêtre avec moins de capacités.
+**Non essayé** : l'application sous Windows et macOS, dont l'aspect des fenêtres natives et le déplacement de la fenêtre avec moins de capacités.

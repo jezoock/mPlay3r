@@ -179,19 +179,19 @@ La fiche 14 est écrite pour l'option A.
 
 ## Reste après l'audit
 
-### À décider
+### Traité depuis
 
-- **Pistes introuvables au démarrage.** Elles sont retirées de la playlist, avec un message. Les garder éviterait de les perdre quand un disque n'est pas branché.
-- **PIN du partage LAN.** Quatre caractères sont encore acceptés. En demander six pour les nouvelles configurations ne gênerait pas l'addon officiel, qui en crée déjà six.
+Une pull request par sujet :
 
-### Défauts connus
-
-- **Chemins réseau sous Windows** : voir la [fiche 14](taches/14-frontiere-de-confiance.md#reste-après-la-tâche). C'est le plus important.
-- **Pistes ajoutées à un lecteur retiré de la page.** Une fois le lecteur remis, elles sont affichées mais ne se lisent pas, si la playlist enregistrée est vide. Rien de faux n'est enregistré.
-- **Thèmes de même identifiant.** Passer directement du thème d'un plugin à celui d'un autre plugin qui porte le même identifiant ne monte pas le second (`syncPluginViews`).
-- **`getAppInfo()` en échec.** L'erreur n'est pas attrapée dans `startPlayer`, et la suite du démarrage n'aurait pas lieu. Lu, non reproduit.
-- **Playlists `file://`** et message de refus de l'addon `library-share` : voir la fiche 14.
+- **Pistes introuvables.** Elles restent dans la playlist avec un badge « Not found », la lecture les saute, et un clic les cherche de nouveau : [#17](https://github.com/jezoock/mPlay3r/pull/17).
+- **PIN du partage LAN.** Six caractères au minimum : [#18](https://github.com/jezoock/mPlay3r/pull/18).
+- **Chemins réseau sous Windows.** Un chemin venu de la page ou d'une playlist ne fait plus contacter un autre ordinateur sans accord. Les tests Rust tournent aussi sous Windows en CI : [#23](https://github.com/jezoock/mPlay3r/pull/23).
+- **Pistes ajoutées à un lecteur retiré de la page** : [#19](https://github.com/jezoock/mPlay3r/pull/19).
+- **Thèmes de même identifiant** : [#20](https://github.com/jezoock/mPlay3r/pull/20).
+- **`getAppInfo()` en échec** : [#21](https://github.com/jezoock/mPlay3r/pull/21).
+- **Playlists `file://`** : [#22](https://github.com/jezoock/mPlay3r/pull/22).
+- **Message de refus de l'addon `library-share`** : [mPlay3r-addons#12](https://github.com/jezoock/mPlay3r-addons/pull/12).
 
 ### Non essayé
 
-Firefox, Safari, Windows, macOS, et un lecteur d'écran.
+Firefox, Safari, macOS, un lecteur d'écran, et l'application elle-même sous Windows : seuls ses tests Rust y tournent.

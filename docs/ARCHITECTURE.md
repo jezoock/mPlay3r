@@ -43,14 +43,14 @@
 - On Linux, WebKitGTK hands audio to GStreamer, which does not know `mplay3r://`. Local files go through an HTTP server bound to `127.0.0.1` (`local_media.rs`): random port, random token renewed at each launch, exact `Host`, same `AllowedPaths` allowlist.
 - Only the files in `AllowedPaths` are served: those opened since the start through an OS dialog, or by path if the user chose them one day.
 - `authorized-paths.json` (`audio_grants.rs`), next to `state.json`, lists the files the user chose: in a dialog, in a folder, or cited by a playlist they opened. The page cannot write it. At start, before the page loads, it takes the paths of the saved playlist, unless the page put in it a file the user never chose. This covers the first start after an update, and a list which was lost. A missing file (unplugged disk) keeps its place.
-- Sharing folders on the network and writing tags in a file ask in a native window first (`confirm.rs`), which shows the real paths. An agreement lasts until the application closes. After a refusal, no window opens for 10 seconds, then twice as long each time, up to 10 minutes.
+- Sharing folders on the network and writing tags in a file ask in a native window first (`confirm.rs`), which shows the real paths. An agreement lasts until the application closes; one given in less than 0.7 second, a key meant for the window underneath, is asked again. After a refusal, no window opens for 10 seconds, then twice as long each time, up to 10 minutes.
 - Portable mode auto-detection (`portable.flag`, adjacent `data/` folder, or `MPLAY3R_PORTABLE=1`): writes all state into `./data/state.json` next to the binary.
 
 ---
 
 ## Trust in plugins
 
-A plugin is JavaScript loaded in the page of the player. **Permissions do not isolate it.** They describe what it means to do, and limit the API it receives (`ctx`): without `playback-control`, `ctx.player.play()` throws; without `track-metadata`, tracks come without the path of local files. Nothing stops the code from going around this API: it can read the page and its storage, use `fetch`, and call the commands of the desktop application.
+A plugin is JavaScript loaded in the page of the player. **Permissions do not isolate it.** They describe what it means to do, and limit the API it receives (`ctx`): without `playback-control`, `ctx.playback.play()` fails; without `track-metadata`, tracks come without the path of local files. Nothing stops the code from going around this API: it can read the page and its storage, use `fetch`, and call the commands of the desktop application.
 
 What protects the user is therefore their choice, and what they are told:
 

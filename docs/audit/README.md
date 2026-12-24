@@ -2,7 +2,7 @@
 
 Commit audité : `41b7354`. Aucun fichier de code n'a été modifié pendant l'audit.
 
-**Avancement** : vagues 0 à 5 terminées (tâches 01 à 13, 15 et 17). Prochaine étape : vague 6 (tâche 14), qui demande une décision.
+**Avancement** : vagues 0 à 6 terminées (tâches 01 à 15, et 17). Prochaine étape : vague 7 (tâche 16), la dernière.
 
 - **Partie 1** : ce qui ne va pas, avec les preuves.
 - **Partie 2** : les 17 tâches à confier à des sous-agents, avec modèle, effort et ordre de lancement.
@@ -168,11 +168,11 @@ Agent({
 });
 ```
 
-### Décision à prendre avant la tâche 14
+### Décision prise pour la tâche 14 : option A
 
 Que doit garantir le système de plugins ?
 
 - **A. Confiance explicite (recommandé).** Corriger la documentation, demander l'accord de l'utilisateur sur les permissions avant l'activation, et verrouiller les commandes sensibles côté Rust. Compatible avec les addons actuels.
-- **B. Isolation réelle.** Exécuter les plugins dans une iframe isolée ou un worker. Protection forte, mais le SDK change et les 10 addons officiels doivent être réécrits, puisqu'ils reçoivent aujourd'hui des éléments DOM et des nœuds audio.
+- **B. Isolation réelle.** Exécuter les plugins dans une iframe isolée ou un worker. Protection forte, mais le SDK change et les 19 addons officiels doivent être réécrits, puisqu'ils reçoivent aujourd'hui des éléments DOM et des nœuds audio.
 
 La fiche 14 est écrite pour l'option A.

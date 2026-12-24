@@ -1,5 +1,5 @@
 {
-  "about": "Files cited by a playlist chosen in the desktop application. The page asks for `asked` (src/core/playlist-io.ts and src/components/mplay3r-app/desktop-tracks.ts), and src-tauri/src/audio_grants.rs authorizes these paths. `alsoGranted`: authorized without being asked for.",
+  "about": "Files cited by a playlist chosen in the desktop application. The page asks for `asked` (src/core/playlist-io.ts and src/components/mplay3r-app/desktop-tracks.ts), and src-tauri/src/audio_grants.rs authorizes the same paths.",
   "cases": [
     {
       "name": "M3U with relative, absolute and remote entries",
@@ -33,9 +33,8 @@
       "name": "file:// addresses",
       "file": "mix.m3u",
       "dir": "/m",
-      "content": "file:///music/a%20b.mp3\nFILE://localhost/music/c.mp3\nfile://nas/music/d.mp3\nfile:///C:/Music/e.mp3\nfile:///music/%FF.mp3\nfile:f.mp3\n",
-      "asked": [],
-      "alsoGranted": ["/music/a b.mp3", "/music/c.mp3", "\\\\nas\\music\\d.mp3", "C:\\Music\\e.mp3"]
+      "content": "file:///music/a%20b.mp3\nFILE://localhost/music/c.mp3\nfile://nas/music/d.mp3\nfile:///C:/Music/e.mp3\nfile:///music/%FF.mp3\nfile:f.mp3\nfile:///music/100% #1?.mp3\nfile://localhost/D:/g%2Fh.mp3\n",
+      "asked": ["/music/a b.mp3", "/music/c.mp3", "\\\\nas\\music\\d.mp3", "C:\\Music\\e.mp3", "/music/100% #1?.mp3", "D:\\g\\h.mp3"]
     },
     {
       "name": "PLS by its extension",

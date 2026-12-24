@@ -284,7 +284,7 @@ fn windows_root(dir: &str) -> Option<&str> {
     (!server.is_empty() && !share.is_empty()).then(|| &dir[..2 + server.len() + 1 + share.len()])
 }
 
-/// `file:///music/a%20b.mp3`, `file:///C:/a.mp3` or `file://nas/music/a.mp3`. The page does not open these entries yet.
+/// Same as `fileUrlPath`: `file:///music/a%20b.mp3`, `file:///C:/a.mp3` or `file://nas/music/a.mp3`.
 fn file_url_path(url: &str) -> Option<String> {
     let rest = url.get(5..)?.strip_prefix("//")?;
     let (host, path) = rest.split_at(rest.find('/')?);
@@ -527,11 +527,9 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/playlist-paths.json")).unwrap();
         for case in cases["cases"].as_array().unwrap() {
             let text = |key: &str| case[key].as_str().unwrap();
-            let list = |key: &str| -> Vec<&str> {
-                case[key].as_array().into_iter().flatten().map(|path| path.as_str().unwrap()).collect()
-            };
             let granted = playlist_paths(text("file"), text("content"), text("dir"));
-            assert_eq!(granted, [list("asked"), list("alsoGranted")].concat(), "{}", text("name"));
+            let asked: Vec<&str> = case["asked"].as_array().unwrap().iter().map(|path| path.as_str().unwrap()).collect();
+            assert_eq!(granted, asked, "{}", text("name"));
         }
     }
 

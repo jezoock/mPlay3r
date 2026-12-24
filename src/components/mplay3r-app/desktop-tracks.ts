@@ -63,6 +63,29 @@ export function toNativePath(entry: string, dir: string): string {
 }
 
 /**
+ * The path in a `file://` address: `file:///music/a%20b.mp3`, `file:///C:/a.mp3` or `file://nas/music/a.mp3`.
+ * Another form, or a name which is not UTF-8, has none.
+ */
+export function fileUrlPath(url: string): string | undefined {
+  const [, host, encoded] = /^file:\/\/([^/]*)(\/.*)$/is.exec(url) ?? [];
+  if (!encoded) {
+    return undefined;
+  }
+  let path: string;
+  try {
+    // Many programs write the address without encoding it: a `%` alone is part of the name.
+    path = decodeURIComponent(encoded.replace(/%(?![\da-f]{2})/gi, '%25'));
+  } catch {
+    return undefined;
+  }
+  const isLocal = /^(localhost)?$/i.test(host);
+  if (isLocal && !/^\/[a-z]:/i.test(path)) {
+    return path;
+  }
+  return (isLocal ? path.slice(1) : `\\\\${host}${path}`).replace(/\//g, '\\');
+}
+
+/**
  * Makes the files of an imported desktop playlist playable, keeping the order, titles and durations.
  * `missing` counts the files that were not found: their entries stay, with the path they point to.
  */
@@ -70,6 +93,9 @@ export async function locatePlaylistTracks(bridge: PlatformBridge, entries: Trac
   const paths = entries.map(entry => {
     if (entry.filePath) {
       return dir ? toNativePath(entry.filePath, dir) : entry.filePath;
+    }
+    if (/^file:/i.test(entry.src)) {
+      return fileUrlPath(entry.src);
     }
     return dir && !URL_ENTRY.test(entry.src) ? toNativePath(entry.src, dir) : undefined;
   });

@@ -596,6 +596,27 @@ test('a desktop playlist with relative paths is imported from its folder', async
   assert.ok(tauri.callsTo('resolve_audio_paths').length > 0);
 });
 
+test('a desktop playlist of file:// addresses is imported and can be played', async t => {
+  const content = '#EXTM3U\n#EXTINF:30,Artist - Song\nfile:///music/a%20song.mp3\nfile:///music/gone.mp3\n';
+  const { page } = await open(t, {
+    tauri: desktop({ files: ['/music/a song.mp3'], playlist: { name: 'mix.m3u', content, dir: '/lists' } }),
+  });
+
+  await callPlayer(page, 'importPlaylistFile');
+  const { tracks } = await waitForState(page, s => s.tracks.length === 2);
+
+  assert.deepEqual(
+    tracks.map(item => [item.title, item.filePath]),
+    [
+      ['Song', '/music/a song.mp3'],
+      ['gone', '/music/gone.mp3'],
+    ],
+  );
+  await toast(page, 'Imported 2 tracks from mix.m3u. 1 file was not found.');
+  await callPlayer(page, 'play');
+  await waitForState(page, s => s.currentTime > 0.3);
+});
+
 test('a desktop playlist is resolved with Windows paths', async t => {
   const { page } = await open(t, {
     tauri: desktop({

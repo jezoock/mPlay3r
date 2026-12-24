@@ -9,10 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - **Settings window**: a "Settings" button replaces "Store" and the color swatches in the header. One window gathers the application (time display, playback speed, shortcuts, about), the theme (interface and colors), the plugins with their own settings (new `settings` slot) and the Store. It also opens over themes which replace the whole interface, and the interface you choose is kept for the next start. New `toggleSettings(tab?)` and `show-settings`; `toggleStore()` and `show-store` open it on the Store.
+- **Player on one line**: `<mplay3r-app mini>` shows previous, play, next, the name of the track and a button for the whole player, which then has a button to go back to the line. For applications where the player must stay discreet. `toggleMini()` and the `mpMiniChange` event go with it, and `labels` gives the texts of the line in the language of the page. It is never saved.
+- **Colors of the page**: with `palette="inherit"`, the player takes the colors, fonts and radii of the dot-stash tokens of its page, its light and dark modes included, and lies on it without a card.
+- **npm package for applications that compile their own build**: importing `mplay3r/components/mplay3r-app.js` adds the components to a Stencil build, and `pkg:mplay3r/scss/themes/minimal/host` has the skin of the player without the tokens and skins of dot-stash. Releases now include the package (`mplay3r-<version>.tgz`).
 
 ### Changed
 
 - **License**: mPlay3r moves from the MIT License to the [PolyForm Noncommercial License 1.0.0](LICENSE). Using, changing and sharing it stay free for noncommercial purposes, and commercial use is no longer permitted. Versions up to 0.2.0 stay under the MIT License. The web build now includes the license text.
+- **Settings given by the page**: `palette`, `showEqualizer`, `showPlaylist` and `compact` now win over the saved state when they are set as properties too, not only as attributes.
 
 ## [0.2.0] - 2026-12-24
 

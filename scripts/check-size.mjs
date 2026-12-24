@@ -19,7 +19,7 @@ const USED_DS_COMPONENTS = [
   'ds-tooltip',
   'ds-trigger',
 ];
-const MPLAY3R_COMPONENTS = ['mplay3r-app', 'mp-header', 'mp-transport', 'mp-equalizer', 'mp-playlist'];
+const MPLAY3R_COMPONENTS = ['mplay3r-app', 'mp-header', 'mp-mini', 'mp-transport', 'mp-equalizer', 'mp-playlist'];
 
 function formatKb(bytes) {
   return `${(bytes / 1024).toFixed(2)} KB`;
@@ -131,21 +131,21 @@ function sumFiles(label, fullDir, files) {
 }
 
 const checks = [
-  { metric: measureFile('dist/css/minimal.css'), maxRawKb: 56, maxGzipKb: 12 },
+  { metric: measureFile('dist/css/minimal.css'), maxRawKb: 60, maxGzipKb: 12 },
   { metric: measureFile('dist/css/app.css'), maxRawKb: 4, maxGzipKb: 2 },
   { metric: measureFile('www/sw.js'), maxRawKb: 4, maxGzipKb: 2 },
   { metric: measureFile('www/icons/icon.svg'), maxRawKb: 2, maxGzipKb: 1 },
   { metric: measureFile('www/build/mplay3r.esm.js'), maxGzipKb: 5 },
-  { metric: measureFile('dist/components/mplay3r-app.js'), maxGzipKb: 10 },
+  { metric: measureFile('dist/components/mplay3r-app.js'), maxGzipKb: 10.5 },
   { metric: measureComponent('dist/components/mp-store.js', 'mp-store__card'), maxGzipKb: 18 },
   {
     metric: measureCustomElementsGraph('embed JS graph (mp-* + ds-* + runtime)', 'dist/components', [
       ...MPLAY3R_COMPONENTS,
       ...USED_DS_COMPONENTS,
     ]),
-    maxGzipKb: 80,
+    maxGzipKb: 81,
   },
-  { metric: measureDirJs('www/build lazy collection', 'www/build'), maxGzipKb: 130 },
+  { metric: measureDirJs('www/build lazy collection', 'www/build'), maxGzipKb: 131 },
   { metric: measureDirJs('dist/mplay3r lazy collection', 'dist/mplay3r'), maxGzipKb: 130 },
 ];
 

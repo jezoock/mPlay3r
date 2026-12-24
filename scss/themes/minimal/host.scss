@@ -13,6 +13,12 @@
 .mp-app {
   @include meta.load-css('./visually-hidden');
 
+  // dot-stash styles the text fields of the page, more specifically than the player: the room of the icon is lost.
+  .mp-playlist__search-input,
+  .mp-store__input.--search {
+    padding-inline-start: 2rem;
+  }
+
   // The images are written in the player: the page may draw the same types of icons in another way.
   @each $type, $icon in icon-map.$types {
     --mp-icon-#{$type}: #{map.get(map.merge($icons, icon-map.$images), $icon)};

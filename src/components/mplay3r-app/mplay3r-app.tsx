@@ -44,6 +44,7 @@ import type {
 } from '../../plugins/types';
 import { locatePlaylistTracks, relinkSavedTracks, resolveNativePaths } from './desktop-tracks';
 import { runShortcut } from './keyboard';
+import { createPluginMounts } from './plugin-mounts';
 import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
@@ -148,8 +149,8 @@ export class MPlay3rApp {
   private playlist!: PlaylistStore;
   private pluginHost!: PluginHost;
   private unsubscribePluginHost?: PluginDisposer;
-  private mountedSlots = new Map<string, { el: HTMLElement; cleanup?: PluginDisposer }>();
-  private mountedThemeRoot?: { id: string; el: HTMLElement; cleanup?: PluginDisposer };
+  private slotMounts = createPluginMounts();
+  private themeMounts = createPluginMounts();
   private fileInputEl?: HTMLInputElement;
   private folderInputEl?: HTMLInputElement;
   private playlistInputEl?: HTMLInputElement;
@@ -1001,7 +1002,8 @@ export class MPlay3rApp {
     this.releaseMediaSession();
     this.stopFollowingSize?.();
     this.stopFollowingSize = undefined;
-    this.teardownAllSlots();
+    this.slotMounts.clear();
+    this.themeMounts.clear();
     this.unsubscribePluginHost?.();
     void this.pluginHost?.destroy();
     this.engine?.destroy();
@@ -1273,145 +1275,16 @@ export class MPlay3rApp {
 
   private syncPluginViews(): void {
     const slots = this.pluginHost.getSlots();
-    const activeKeys = new Set(slots.map(s => s.key));
-    for (const [key, mounted] of Array.from(this.mountedSlots.entries())) {
-      if (!activeKeys.has(key)) {
-        try {
-          mounted.cleanup?.();
-        } catch {
-          // Isolate plugin cleanup failures.
-        }
-        this.mountedSlots.delete(key);
-      }
-    }
-
+    this.slotMounts.keep(slots.map(s => s.key));
     this.pluginSlots = slots;
     const panelSlots = slots.filter(s => s.slot === 'panel');
     if (this.activePluginPanelKey && !panelSlots.some(s => s.key === this.activePluginPanelKey)) {
       this.activePluginPanelKey = panelSlots[0]?.key ?? '';
     }
 
-    const nextTheme = this.pluginHost.getActiveTheme();
-    if (this.mountedThemeRoot && (!nextTheme || nextTheme.id !== this.mountedThemeRoot.id)) {
-      try {
-        this.mountedThemeRoot.cleanup?.();
-      } catch {
-        // Isolate theme teardown failures.
-      }
-      this.mountedThemeRoot = undefined;
-    }
-    this.activePluginTheme = nextTheme;
-  }
-
-  private bindSlotElement(slot: RegisteredPluginSlot, el: HTMLElement | undefined): void {
-    const existing = this.mountedSlots.get(slot.key);
-    if (!el) {
-      if (existing) {
-        try {
-          existing.cleanup?.();
-        } catch {
-          // Isolate cleanup errors.
-        }
-        this.mountedSlots.delete(slot.key);
-      }
-      return;
-    }
-    if (existing && existing.el === el) {
-      return;
-    }
-    if (existing) {
-      try {
-        existing.cleanup?.();
-      } catch {
-        // Isolate cleanup errors.
-      }
-    }
-    const record: { el: HTMLElement; cleanup?: PluginDisposer } = { el };
-    this.mountedSlots.set(slot.key, record);
-    try {
-      const maybeDisposer = slot.mount(el, `#${this.playerId}`);
-      void Promise.resolve(maybeDisposer)
-        .then(cleanup => {
-          if (typeof cleanup === 'function') {
-            if (this.mountedSlots.get(slot.key) === record) {
-              record.cleanup = cleanup;
-            } else {
-              cleanup();
-            }
-          }
-        })
-        .catch(() => {
-          // Isolate asynchronous slot mount failures.
-        });
-    } catch {
-      // Isolate synchronous slot mount failures.
-    }
-  }
-
-  private bindThemeRootElement(theme: RegisteredPluginTheme, el: HTMLElement | undefined): void {
-    if (!el) {
-      if (this.mountedThemeRoot) {
-        try {
-          this.mountedThemeRoot.cleanup?.();
-        } catch {
-          // Isolate cleanup errors.
-        }
-        this.mountedThemeRoot = undefined;
-      }
-      return;
-    }
-    if (this.mountedThemeRoot && this.mountedThemeRoot.id === theme.id && this.mountedThemeRoot.el === el) {
-      return;
-    }
-    if (this.mountedThemeRoot) {
-      try {
-        this.mountedThemeRoot.cleanup?.();
-      } catch {
-        // Isolate cleanup errors.
-      }
-    }
-    const record: { id: string; el: HTMLElement; cleanup?: PluginDisposer } = { id: theme.id, el };
-    this.mountedThemeRoot = record;
-    if (!theme.mountLayout) {
-      return;
-    }
-    try {
-      const maybeDisposer = theme.mountLayout(el, `#${this.playerId}`);
-      void Promise.resolve(maybeDisposer)
-        .then(cleanup => {
-          if (typeof cleanup === 'function') {
-            if (this.mountedThemeRoot === record) {
-              record.cleanup = cleanup;
-            } else {
-              cleanup();
-            }
-          }
-        })
-        .catch(() => {
-          // Isolate theme mount errors.
-        });
-    } catch {
-      // Isolate theme mount errors.
-    }
-  }
-
-  private teardownAllSlots(): void {
-    for (const mounted of this.mountedSlots.values()) {
-      try {
-        mounted.cleanup?.();
-      } catch {
-        // Ignore teardown errors.
-      }
-    }
-    this.mountedSlots.clear();
-    if (this.mountedThemeRoot) {
-      try {
-        this.mountedThemeRoot.cleanup?.();
-      } catch {
-        // Ignore teardown errors.
-      }
-      this.mountedThemeRoot = undefined;
-    }
+    const theme = this.pluginHost.getActiveTheme();
+    this.themeMounts.keep(theme ? [theme.id] : []);
+    this.activePluginTheme = theme;
   }
 
   private async notify(message: string, variant: '' | 'success' | 'warning' | 'error' = ''): Promise<void> {
@@ -1622,7 +1495,7 @@ export class MPlay3rApp {
           <div
             class="mp-slot --theme-root"
             key={`theme:${activeTheme.id}`}
-            ref={el => this.bindThemeRootElement(activeTheme, el as HTMLElement | undefined)}
+            ref={el => this.themeMounts.bind(activeTheme.id, el, root => activeTheme.mountLayout?.(root, targetSelector))}
           />
         ) : (
           <div class="mp-app__shell" role="region" aria-label="mPlay3r audio player">
@@ -1646,7 +1519,7 @@ export class MPlay3rApp {
                   class="mp-slot --visualizer"
                   key={slot.key}
                   data-mp-slot={slot.key}
-                  ref={el => this.bindSlotElement(slot, el as HTMLElement | undefined)}
+                  ref={el => this.slotMounts.bind(slot.key, el, root => slot.mount(root, targetSelector))}
                 />
               ))}
 
@@ -1675,7 +1548,7 @@ export class MPlay3rApp {
                   class="mp-slot --track-info"
                   key={slot.key}
                   data-mp-slot={slot.key}
-                  ref={el => this.bindSlotElement(slot, el as HTMLElement | undefined)}
+                  ref={el => this.slotMounts.bind(slot.key, el, root => slot.mount(root, targetSelector))}
                 />
               ))}
 
@@ -1716,7 +1589,7 @@ export class MPlay3rApp {
                   class="mp-slot --panel"
                   key={activePanel.key}
                   data-mp-slot={activePanel.key}
-                  ref={el => this.bindSlotElement(activePanel, el as HTMLElement | undefined)}
+                  ref={el => this.slotMounts.bind(activePanel.key, el, root => activePanel.mount(root, targetSelector))}
                 />
               </div>
             )}

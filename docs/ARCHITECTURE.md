@@ -11,6 +11,8 @@
 3. **Scoped CSS Token Theming**:
    - Built on `pkg:dot-stash/scss/engine`.
    - Each color scheme (`obsidian`, `slate`, `amber`, `emerald`, `sand`) overrides `--ds-color-*` and `--mp-*` tokens inside `[data-mp-palette='...']` and re-emits `@include ds-tokens(colorset, focus)`.
+   - `inherit` has no such scope: the class `--inherit` only gives `--mp-*` a role among the `--ds-color-*` of the page, and flattens the player (`_inherit.scss`). It is not in `PALETTES`, and the saved state keeps the last palette of the player itself.
+   - `scss/themes/minimal/host.scss` is for a page that compiles its own stylesheet: the partials read the engine without configuring it (only `_tokens.scss` does), and the images of the icons are written inside `.mp-app` and `.mp-mini`.
    - `dist/css/minimal.css` never touches global `body` / heading tags, so `<mplay3r-app>` embeds cleanly into third-party web apps.
 
 ---
@@ -39,12 +41,21 @@
 
 ### Desktop Streaming (`src-tauri/`)
 
+- The Rust code is in `src-tauri/plugin/`, a Tauri plugin that other applications can use ([EMBED-DESKTOP.md](EMBED-DESKTOP.md)). `src-tauri/src/lib.rs` only has the window commands and the start of mPlay3r.
 - Custom URI scheme protocol `mplay3r://` (`http://mplay3r.localhost/` on Windows WebView2) with HTTP `206 Partial Content` byte-range chunking (512 KB chunks) so large lossless FLAC files stream smoothly with flat RAM usage.
 - On Linux, WebKitGTK hands audio to GStreamer, which does not know `mplay3r://`. Local files go through an HTTP server bound to `127.0.0.1` (`local_media.rs`): random port, random token renewed at each launch, exact `Host`, same `AllowedPaths` allowlist.
 - Only the files in `AllowedPaths` are served: those opened since the start through an OS dialog, or by path if the user chose them one day.
 - `authorized-paths.json` (`audio_grants.rs`), next to `state.json`, lists the files the user chose: in a dialog, in a folder, or cited by a playlist they opened. The page cannot write it. At start, before the page loads, it takes the paths of the saved playlist, unless the page put in it a file the user never chose. This covers the first start after an update, and a list which was lost. A missing file (unplugged disk) keeps its place.
 - Sharing folders on the network and writing tags in a file ask in a native window first (`confirm.rs`), which shows the real paths. An agreement lasts until the application closes; one given in less than 0.7 second, a key meant for the window underneath, is asked again. After a refusal, no window opens for 10 seconds, then twice as long each time, up to 10 minutes.
 - Portable mode auto-detection (`portable.flag`, adjacent `data/` folder, or `MPLAY3R_PORTABLE=1`): writes all state into `./data/state.json` next to the binary.
+
+---
+
+## Line of controls
+
+`<mp-mini target="#my-player">` is outside the player. It holds no state of its own: it reads `getState()`, then follows `mpStateChange` and `mpPaletteChange`, and its buttons call the public methods. It looks for its target again when elements come or go in the page (a `ds-trigger` does it only once), so the player may come later or be replaced. The sound never depends on it.
+
+What the page asks of the player (`palette`, `showEqualizer`, `showPlaylist`, `compact`) wins over the saved state. These properties have no default value in their declaration: `componentWillLoad` sets it, which is how it knows what the page has given.
 
 ---
 

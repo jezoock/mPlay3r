@@ -20,6 +20,7 @@ import type {
   PlatformBridge,
   PlaybackStatus,
   PlayerSnapshot,
+  StorageAdapter,
   RepeatMode,
   SettingsTab,
   Track,
@@ -55,8 +56,8 @@ import { followContentSize } from './window-autosize';
 
 let instanceCounter = 0;
 
-/** Attributes of the markup that take precedence over the saved state. */
-const MARKUP_SETTINGS = ['palette', 'show-equalizer', 'show-playlist', 'compact'];
+/** Default values of the settings that take precedence over the saved state when the page gives them (attribute or property). */
+const PAGE_SETTINGS = { palette: DEFAULT_PALETTE, showEqualizer: false, showPlaylist: true, compact: false };
 
 /** Only the desktop application needs this code: the player of a web page never loads it. */
 const loadDesktopTracks = () => import('./desktop-tracks');
@@ -90,16 +91,21 @@ interface ToasterRef extends HTMLElement {
 export class MPlay3rApp {
   @Element() host!: HTMLElement;
 
-  /** Active minimalist color palette (`obsidian`, `slate`, `amber`, `emerald`, `sand`). */
-  @Prop({ mutable: true, reflect: true }) palette: PaletteId = DEFAULT_PALETTE;
+  // `undefined!`: what the page has not given, until `componentWillLoad` sets the default values.
+
+  /**
+   * Active minimalist color palette (`obsidian`, `slate`, `amber`, `emerald`, `sand`), or `inherit` to take the colors, fonts
+   * and radii of the dot-stash tokens of the page.
+   */
+  @Prop({ mutable: true, reflect: true }) palette: PaletteId = undefined!;
   /** Initial tracks: an array of TrackInput, a JSON string, or a URL to an `.m3u`/`.m3u8`/`.pls` file. */
   @Prop() tracks?: TrackInput[] | string;
   /** Enables compact Winamp-style windowshade layout. */
-  @Prop({ mutable: true, reflect: true }) compact = false;
+  @Prop({ mutable: true, reflect: true }) compact: boolean = undefined!;
   /** Whether the 10-band equalizer drawer is open. */
-  @Prop({ mutable: true, reflect: true }) showEqualizer = false;
+  @Prop({ mutable: true, reflect: true }) showEqualizer: boolean = undefined!;
   /** Whether the playlist drawer is open. */
-  @Prop({ mutable: true, reflect: true }) showPlaylist = true;
+  @Prop({ mutable: true, reflect: true }) showPlaylist: boolean = undefined!;
   /** Whether the Settings window is open. */
   @Prop({ mutable: true, reflect: true }) showSettings = false;
   /** Whether the Settings window is open on the Plugin Store. */
@@ -169,7 +175,12 @@ export class MPlay3rApp {
   private persistence = createPersistence(
     () => this.persist && !this.released,
     // The playlist itself: until the player is back, `trackList` may still hold tracks added while it was out of the page.
-    () => ({ ...this.createSnapshot(), tracks: this.playlist.getTracks() }),
+    () => ({
+      ...this.createSnapshot(),
+      tracks: this.playlist.getTracks(),
+      palette: this.palette === 'inherit' ? this.savedPalette : this.palette,
+    }),
+    () => this.getStorage(),
   );
   private stopFollowingSize?: () => void;
   private dragDepth = 0;
@@ -184,15 +195,24 @@ export class MPlay3rApp {
   private visibleTracks: Track[] = [];
   private visibleSource?: Track[];
   private visibleQuery = '';
-  private markupSettings: string[] = [];
+  /** Names of those the page has given. */
+  private pageSettings: string[] = [];
+  /** Written in the saved state in the place of `inherit`: the last palette of the player itself. */
+  private savedPalette = DEFAULT_PALETTE;
   private released = false;
   private rendered = false;
   private pendingNotice?: [message: string, variant: '' | 'success' | 'warning' | 'error'];
 
   @Watch('palette')
-  paletteWatcher(next: PaletteId) {
-    if (!isValidPalette(next)) {
+  paletteWatcher(next: PaletteId, previous: PaletteId) {
+    if (next === 'inherit') {
+      this.savedPalette = previous;
+    } else if (!isValidPalette(next)) {
       this.palette = DEFAULT_PALETTE;
+      return;
+    }
+    if (!this.playlist) {
+      // The default value.
       return;
     }
     this.mpPaletteChange.emit({ palette: next });
@@ -239,8 +259,14 @@ export class MPlay3rApp {
       this.host.id = `mplay3r-${instanceCounter}`;
     }
     this.playerId = this.host.id;
-    // Read before the first render, which reflects these props as attributes.
-    this.markupSettings = MARKUP_SETTINGS.filter(name => this.host.hasAttribute(name));
+    const settings: Record<string, unknown> = this as object as typeof PAGE_SETTINGS;
+    for (const [name, value] of Object.entries(PAGE_SETTINGS)) {
+      if (settings[name] === undefined) {
+        settings[name] = value;
+      } else {
+        this.pageSettings.push(name);
+      }
+    }
     if (this.showStore) {
       this.showStoreWatcher(true);
     }
@@ -678,7 +704,7 @@ export class MPlay3rApp {
 
   @Method()
   async setPalette(palette: PaletteId): Promise<void> {
-    if (isValidPalette(palette)) {
+    if (palette === 'inherit' || isValidPalette(palette)) {
       this.palette = palette;
     }
   }
@@ -841,7 +867,7 @@ export class MPlay3rApp {
   }
 
   private handleHostMouseDown = (event: MouseEvent) => {
-    if (!this.desktopInfo.isDesktop || event.button !== 0) {
+    if (!this.ownsWindow() || event.button !== 0) {
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -1138,7 +1164,7 @@ export class MPlay3rApp {
   }
 
   private async restorePersistedState(session: number): Promise<void> {
-    const saved = await loadPersistedState();
+    const saved = await loadPersistedState(this.getStorage());
     if (session !== this.session) {
       return;
     }
@@ -1151,16 +1177,17 @@ export class MPlay3rApp {
     this.showRemaining = saved.showRemaining;
     this.equalizer = this.engine.setEqualizerState(saved.equalizer);
 
-    if (!this.markupSettings.includes('palette')) {
+    this.savedPalette = saved.palette;
+    if (!this.pageSettings.includes('palette')) {
       this.palette = saved.palette;
     }
-    if (!this.markupSettings.includes('show-equalizer')) {
+    if (!this.pageSettings.includes('showEqualizer')) {
       this.showEqualizer = saved.showEqualizer;
     }
-    if (!this.markupSettings.includes('show-playlist')) {
+    if (!this.pageSettings.includes('showPlaylist')) {
       this.showPlaylist = saved.showPlaylist;
     }
-    if (!this.markupSettings.includes('compact')) {
+    if (!this.pageSettings.includes('compact')) {
       this.compact = saved.compact;
     }
 
@@ -1228,6 +1255,16 @@ export class MPlay3rApp {
 
   private getPlatform(): PlatformBridge | undefined {
     return this.platform ?? getDefaultPlatformBridge();
+  }
+
+  private getStorage(): StorageAdapter | undefined {
+    const bridge = this.getPlatform();
+    return bridge?.isDesktop() ? bridge.storage : undefined;
+  }
+
+  /** Whether the native window is the player, and not that of an application which has a player. */
+  private ownsWindow(): boolean {
+    return this.desktopInfo.isDesktop && Boolean(this.getPlatform()?.startWindowDrag);
   }
 
   private syncPlaylistView(): void {
@@ -1361,12 +1398,13 @@ export class MPlay3rApp {
           'mp-app': true,
           '--compact': this.compact,
           '--dragging': this.isDraggingFiles,
-          '--frameless': this.desktopInfo.isDesktop,
+          '--frameless': this.ownsWindow(),
           '--headless': this.headless || customThemeLayout,
+          '--inherit': this.palette === 'inherit',
           '--settings': this.showSettings && !this.headless,
           [`--status-${this.status}`]: true,
         }}
-        data-mp-palette={this.palette}
+        data-mp-palette={this.palette === 'inherit' ? undefined : this.palette}
         data-mp-status={this.status}
         onMouseDown={this.handleHostMouseDown}
         onDragEnter={this.handleDragEnter}
@@ -1430,7 +1468,7 @@ export class MPlay3rApp {
               showPluginPanel={Boolean(activePanel)}
               compact={this.compact}
               isPortable={this.desktopInfo.isPortable}
-              isDesktop={this.desktopInfo.isDesktop}
+              isDesktop={this.ownsWindow()}
               alwaysOnTop={this.alwaysOnTop}
             />
 

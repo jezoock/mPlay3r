@@ -1,4 +1,5 @@
-@use './tokens' as *;
+// The engine as `index.scss` or the page has configured it: './tokens' would configure it again.
+@use 'pkg:dot-stash/scss/engine' as *;
 
 // Five curated minimalist color schemes for mPlay3r.
 // Each palette overrides dot-stash color tokens inside its `[data-mp-palette='...']` scope.

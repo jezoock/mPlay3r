@@ -1,19 +1,8 @@
-@use './tokens' as *;
+// The engine as `index.scss` or the page has configured it: './tokens' would configure it again.
+@use 'pkg:dot-stash/scss/engine' as *;
 
 // Scoped minimalist skin for mPlay3r. Never clobbers host page body/headings so the player
 // embeds cleanly into any external web application.
-
-.ds-visually-hidden {
-  position: absolute !important;
-  width: 1px !important;
-  height: 1px !important;
-  margin: -1px !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  clip-path: inset(50%) !important;
-  border: 0 !important;
-  white-space: nowrap !important;
-}
 
 .mp-app {
   font-family: ds-font-family(page);

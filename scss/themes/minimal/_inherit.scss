@@ -1,0 +1,212 @@
+@use 'pkg:dot-stash/scss/engine' as *;
+
+// Palette `inherit`: the colors, fonts and radii of the page, through its dot-stash tokens. The grays of dot-stash go from the
+// page (`white`) to the text (`black`), in the dark mode of a page too. The player lies on the surface of the page: no card,
+// and the accent only on what is active or playing.
+:is(.mp-app, .mp-mini).--inherit {
+  --mp-bg: #{ds-color(gray, white)};
+  --mp-surface: #{ds-color(gray, white)};
+  --mp-surface-alt: #{ds-color(gray, lighter)};
+  --mp-border: #{ds-color(gray, base)};
+  --mp-text: #{ds-color(gray, darkest)};
+  --mp-text-muted: #{ds-color(gray, dark)};
+  --mp-accent-contrast: #{ds-color(gray, white)};
+  --mp-accent-soft: #{ds-color(gray, lighter)};
+}
+
+.mp-app.--inherit {
+  .mp-app__shell {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .mp-header,
+  .mp-transport,
+  .mp-equalizer,
+  .mp-playlist,
+  .mp-slot,
+  .mp-plugin-drawer {
+    background: none;
+  }
+
+  .mp-header__title,
+  .mp-equalizer__heading,
+  .mp-playlist__heading {
+    font-size: ds-token(font-size, 100);
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--mp-text-muted);
+  }
+
+  .mp-header__logo {
+    color: var(--mp-text-muted);
+  }
+
+  .mp-header,
+  .mp-transport,
+  .mp-equalizer,
+  .mp-playlist {
+    padding-inline: 0;
+  }
+
+  .mp-header {
+    border-bottom: 0;
+
+    // One row for the buttons.
+    @container (width < 26rem) {
+      &__brand {
+        display: none;
+      }
+
+      &__toggles {
+        flex: 1;
+      }
+    }
+  }
+
+  // The title keeps the width of a narrow panel, with the time under it.
+  .mp-transport__display {
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+  }
+
+  .mp-transport__meta {
+    flex-basis: 12rem;
+  }
+
+  .mp-transport__counter {
+    white-space: nowrap;
+  }
+
+  .mp-transport__mixers {
+    flex-wrap: wrap;
+  }
+
+  .ds-control.--mp-clock {
+    margin-inline-start: -0.5rem;
+    background: none;
+
+    &:hover {
+      background-color: var(--mp-surface-alt);
+    }
+  }
+
+  :is(
+    .ds-control.--mp-clock,
+    .mp-transport__counter,
+    .mp-equalizer__scale,
+    .mp-equalizer__value,
+    .mp-equalizer__band-label,
+    .mp-playlist__total,
+    .mp-track__index,
+    .mp-track__duration
+  ) {
+    font-family: inherit;
+  }
+
+  // The position is what plays; the other cursors are quiet.
+  .ds-range {
+    --ds-range-thumb-color: var(--ds-range-fill-color);
+    --ds-range-thumb-border-color: var(--ds-range-fill-color);
+
+    &.--compact,
+    &.--vertical {
+      --ds-range-fill-color: var(--mp-text-muted);
+    }
+  }
+
+  ds-toggle {
+    --ds-toggle-track-color: var(--mp-border);
+    --ds-toggle-knob-color: var(--mp-text-muted);
+    --ds-toggle-knob-checked-color: #{ds-color(primary, base)};
+  }
+
+  .mp-equalizer__curve-line {
+    stroke: var(--mp-text-muted);
+  }
+
+  .mp-playlist {
+    container-type: inline-size;
+  }
+
+  .mp-track {
+    // The muted text on the background of the row.
+    &:hover,
+    &.--active {
+      --mp-text-muted: #{ds-color(gray, darker)};
+    }
+
+    @container (width < 16rem) {
+      .mp-track__index,
+      .mp-track__duration {
+        display: none;
+      }
+    }
+  }
+
+  .ds-sortable__move {
+    border-color: transparent;
+    background: none;
+  }
+
+  .ds-button.--stl-1:not(.--mp-play) {
+    --ds-trigger-color: var(--mp-text);
+    --ds-trigger-background: var(--mp-surface-alt);
+    --ds-trigger-border-color: var(--mp-border);
+
+    &:hover {
+      --ds-trigger-color: var(--mp-text);
+      --ds-trigger-background: var(--mp-surface-alt);
+      --ds-trigger-border-color: var(--mp-text-muted);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ds-control.--active,
+    .mp-track.--active {
+      outline: 1px solid Highlight;
+    }
+
+    // A switch is only made of backgrounds, which the browser removes.
+    .ds-toggle.--switch {
+      outline: 1px solid ButtonText;
+
+      &::after {
+        background-color: ButtonText;
+        forced-color-adjust: none;
+      }
+    }
+  }
+
+  .ds-control.--mp-pill {
+    border-color: transparent;
+    border-radius: ds-radius(sm);
+    letter-spacing: normal;
+
+    &:hover {
+      background-color: var(--mp-surface-alt);
+    }
+  }
+
+  .ds-button.--mp-play {
+    --ds-trigger-color: var(--mp-text);
+    --ds-trigger-background: var(--mp-surface-alt);
+    --ds-trigger-border-color: transparent;
+
+    &:hover {
+      --ds-trigger-border-color: var(--mp-border);
+    }
+  }
+
+  &.--status-playing .ds-button.--mp-play {
+    --ds-trigger-color: #{ds-color(primary, base)};
+  }
+
+  // The text of a toast on a color of status.
+  .ds-toaster:is(.--success, .--warning, .--error) {
+    --ds-toaster-color: #{ds-color(gray, white)};
+  }
+}

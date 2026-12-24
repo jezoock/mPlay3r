@@ -59,6 +59,19 @@ describe('persistence of a player', () => {
     assert.equal(writes.length, 1);
   });
 
+  it('writes in the storage of the platform when it has one', () => {
+    const own: string[] = [];
+    persistence = createPersistence(
+      () => active,
+      () => state,
+      () => ({ load: async () => null, save: async json => void own.push(json) }),
+    );
+    persistence.schedule();
+    void persistence.flush();
+    assert.equal(own.length, 1);
+    assert.deepEqual(writes, []);
+  });
+
   it('keeps the settings and the tracks which can be found again, in a fixed order', () => {
     persistence.schedule();
     void persistence.flush();

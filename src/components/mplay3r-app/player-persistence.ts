@@ -1,11 +1,14 @@
 import { savePersistedState } from '../../core';
-import type { PlayerSnapshot } from '../../core';
+import type { PlayerSnapshot, StorageAdapter } from '../../core';
 
 /** Delay that groups settings changes into one write. */
 const PERSIST_DELAY_MS = 200;
 
-/** Decides when the state of a player is written, and what is kept of it. Nothing is asked while `isActive` is false. */
-export function createPersistence(isActive: () => boolean, getState: () => PlayerSnapshot) {
+/**
+ * Decides when the state of a player is written, and what is kept of it. Nothing is asked while `isActive` is false.
+ * Without `getStorage`, it goes to the storage of the page.
+ */
+export function createPersistence(isActive: () => boolean, getState: () => PlayerSnapshot, getStorage?: () => StorageAdapter | undefined) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let held = false;
   let requested = false;
@@ -45,7 +48,7 @@ export function createPersistence(isActive: () => boolean, getState: () => Playe
         format,
         filePath,
       }));
-    return savePersistedState({
+    const state = {
       volume,
       muted,
       balance,
@@ -59,7 +62,8 @@ export function createPersistence(isActive: () => boolean, getState: () => Playe
       compact,
       equalizer,
       savedTracks,
-    });
+    };
+    return savePersistedState(state, getStorage?.());
   };
 
   /** Asks for a write, together with the changes to come. */

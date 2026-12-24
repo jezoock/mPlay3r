@@ -1,8 +1,11 @@
+import type { StorageAdapter } from './storage';
+
 export type PlaybackStatus = 'stopped' | 'playing' | 'paused' | 'loading' | 'error';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-export type PaletteId = 'obsidian' | 'slate' | 'amber' | 'emerald' | 'sand';
+/** `inherit`: the colors of the page, for a player inside another application. It is neither in `PALETTES` nor saved. */
+export type PaletteId = 'obsidian' | 'slate' | 'amber' | 'emerald' | 'sand' | 'inherit';
 
 /** The tabs of the Settings window. */
 export type SettingsTab = 'general' | 'theme' | 'plugins' | 'store';
@@ -161,6 +164,8 @@ export interface PickedPlaylistFile {
 /** Optional native desktop platform bridge (implemented by Tauri v2 in PR #6 / PR #18; omitted on Web/Embed). */
 export interface PlatformBridge {
   isDesktop(): boolean;
+  /** Where the state of the player is kept, instead of the storage of the page. */
+  storage?: StorageAdapter;
   getAppInfo(): Promise<DesktopAppInfo>;
   pickAudioFiles(): Promise<DesktopAudioFile[] | null>;
   pickAudioFolder(): Promise<DesktopAudioFile[] | null>;
@@ -171,9 +176,21 @@ export interface PlatformBridge {
   stopLanShareServer?(): Promise<boolean>;
   getLanShareStatus?(): Promise<LanShareServerStatus | null>;
   writeAudioTags?(filePath: string, tags: AudioTagPatch): Promise<WriteAudioTagsResult | null>;
+  /** Without this function, the window is not the player's: no button, no drag, no resizing. */
   startWindowDrag?(): Promise<void>;
   minimizeWindow?(): Promise<void>;
   closeWindow?(): Promise<void>;
   toggleAlwaysOnTop?(): Promise<boolean>;
   resizeWindowToContent?(width: number, height: number): Promise<void>;
+}
+
+/** The texts of the line which controls a player (`<mp-mini>`). */
+export interface MiniLabels {
+  /** The name of the group of buttons. */
+  player: string;
+  previous: string;
+  play: string;
+  pause: string;
+  next: string;
+  noTrack: string;
 }

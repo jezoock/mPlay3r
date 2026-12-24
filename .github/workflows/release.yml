@@ -32,7 +32,9 @@ jobs:
           mkdir -p release-assets
           tar -czf "release-assets/mPlay3r-web-pwa-${VERSION}.tar.gz" -C www .
           tar -czf "release-assets/mPlay3r-embed-${VERSION}.tar.gz" dist loader package.json README.md LICENSE CHANGELOG.md
-          (cd release-assets && sha256sum *.tar.gz > "SHA256SUMS-web-${VERSION}.txt")
+          # The npm package, installed by the address of this file.
+          npm pack --pack-destination release-assets
+          (cd release-assets && sha256sum *.tar.gz *.tgz > "SHA256SUMS-web-${VERSION}.txt")
           ls -lh release-assets
       - name: Upload Web & Embed release artifacts
         uses: actions/upload-artifact@v4

@@ -109,6 +109,35 @@ For completely custom UIs (and Phase 2 full-layout themes), add `headless`:
 </mplay3r-app>
 ```
 
+### One Line, with the Colors of Your Application
+
+```html
+<header><mp-mini target="#my-player"></mp-mini></header>
+<aside><mplay3r-app id="my-player" palette="inherit"></mplay3r-app></aside>
+```
+
+- **`<mp-mini>`** controls a player from anywhere in the page, on one line from 200 px wide: previous, play, next and the name of the track. The player may be hidden, come later or be replaced, and goes on without the line. The `labels` property gives its texts, in English by default: `line.labels = { play: 'Lire', noTrack: 'Aucun morceau' }`. The names are `player` (the group of buttons), `previous`, `play`, `pause`, `next` and `noTrack`.
+- **`palette="inherit"`** takes the colors, fonts and radii of the dot-stash tokens of the page (`--ds-color-*`…). They may change at any time, for a dark mode for example. The Settings window then offers no color. A line has the palette of its player.
+
+`palette`, `showEqualizer`, `showPlaylist` and `compact` win over the saved state when the page sets them, as attributes or as properties, before the player loads.
+
+For the desktop features in another Tauri application, see [docs/EMBED-DESKTOP.md](docs/EMBED-DESKTOP.md).
+
+### In a Stencil Application
+
+Install the package of a release: `npm install https://github.com/jezoock/mPlay3r/releases/download/v<version>/mplay3r-<version>.tgz`. If the application uses dot-stash, keep a single one with `"overrides": { "dot-stash": "$dot-stash" }`. One import, in any module, makes the build compile the player with the components of the application:
+
+```ts
+import 'mplay3r/components/mplay3r-app.js';
+```
+
+The stylesheet of the application needs the default theme of dot-stash, then the skin of the player. It adds no token, no icon and no rule outside the player, and uses the engine of dot-stash as the application has configured it. The `pkg:` URLs need the current API of Sass, with its `NodePackageImporter`.
+
+```scss
+@use 'pkg:dot-stash/scss/themes/default';
+@use 'pkg:mplay3r/scss/themes/minimal/host';
+```
+
 ---
 
 ## License

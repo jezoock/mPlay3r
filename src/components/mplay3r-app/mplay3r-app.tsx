@@ -159,7 +159,7 @@ export class MPlay3rApp {
   // A released player has an empty playlist, which must not replace the saved one.
   private persistence = createPersistence(
     () => this.persist && !this.released,
-    // The playlist itself: after a removal, `trackList` may still hold tracks added while the player was out of the page.
+    // The playlist itself: until the player is back, `trackList` may still hold tracks added while it was out of the page.
     () => ({ ...this.createSnapshot(), tracks: this.playlist.getTracks() }),
   );
   private stopFollowingSize?: () => void;
@@ -842,6 +842,8 @@ export class MPlay3rApp {
   private async startPlayer(): Promise<void> {
     this.released = false;
     const session = ++this.session;
+    // The release emptied the playlist: these tracks were added while the player was out of the page.
+    const added = this.playlist?.getTracks() ?? [];
     this.createCore();
     // The element may have left the page before its first load.
     if (!this.host.isConnected) {
@@ -867,6 +869,7 @@ export class MPlay3rApp {
       await this.loadTracksProp(this.tracks);
     }
     if (session === this.session) {
+      void this.addTracks(added);
       joinMediaSession(this);
       this.observeWindowSize();
       if (this.rendered) {

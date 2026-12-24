@@ -9,7 +9,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - **Missing files (desktop)**: tracks whose file is not found, at start or in an imported playlist, stay in the playlist with a "Not found" badge instead of being dropped. Playback skips them. Clicking one looks for all of them again, for example once their disk is plugged in.
-
 - **Window (desktop)**: the player replaces the title bar of the system. Drag it by its header, and use its own buttons to keep it on top, minimize it or close it. The window follows the size of the player.
 
 ### Fixed

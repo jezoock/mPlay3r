@@ -15,6 +15,7 @@ import {
   isAllowedRemoteUrl,
   parseLocalPluginZip,
   parseRegistryDocument,
+  PluginConsentError,
   PluginHost,
   PluginIntegrityError,
   PluginStore,
@@ -23,7 +24,14 @@ import {
   sha256Hex,
   verifySha256,
 } from '../src/plugins';
-import type { MPlay3rPlugin, PluginHostAdapter, PluginManifest } from '../src/plugins';
+import type {
+  MPlay3rPlugin,
+  PluginConsentRequest,
+  PluginHostAdapter,
+  PluginManifest,
+  PluginStorageBackend,
+  StoreCatalogItem,
+} from '../src/plugins';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -806,5 +814,181 @@ describe('PluginStore catalog loading and local import limits', () => {
       await assert.rejects(() => store.installFromLocalFile(file, host), /too large.*20 MB/);
       assert.equal(read, false, name);
     }
+  });
+});
+
+describe('PluginStore consent, declared permissions, origin of the plugins and download time limit', () => {
+  const ONE = 'https://one.example/registry.json';
+  const TWO = 'https://two.example/registry.json';
+  const code = new TextEncoder().encode('// the code of the plugin');
+  const manifestOf = (overrides: Partial<PluginManifest> = {}): PluginManifest => ({
+    id: 'demo',
+    name: 'Demo',
+    version: '1.0.0',
+    description: 'Test',
+    category: 'dsp',
+    permissions: ['network'],
+    minCoreVersion: '0.1.0',
+    ...overrides,
+  });
+
+  /** A store with one player. `code.manifest` is what the module declares once loaded, `published` what each registry says. */
+  function setUp(storageBackend: PluginStorageBackend = createMemoryPluginStorage()) {
+    const module = { manifest: manifestOf() };
+    const published: Record<string, PluginManifest[]> = { [ONE]: [], [TWO]: [] };
+    const seen = { loads: 0, activations: 0 };
+    const host = new PluginHost(createHostAdapter(), storageBackend, {
+      bundles: { get: async () => undefined, put: async () => undefined, remove: async () => undefined },
+    });
+    const store = new PluginStore({
+      coreVersion: '0.1.0',
+      storageBackend: createMemoryPluginStorage(),
+      initialRegistries: [ONE, TWO],
+      fetcher: (async (url: string) =>
+        url in published
+          ? { ok: true, status: 200, json: async () => ({ schemaVersion: 1, name: 'Free text', plugins: published[url] }) }
+          : { ok: true, status: 200, arrayBuffer: async () => code.slice().buffer }) as unknown as typeof fetch,
+      moduleLoader: async () => {
+        seen.loads += 1;
+        const { manifest } = module;
+        return { manifest, activate: () => void (seen.activations += 1) };
+      },
+    });
+    /** Publishes a version, and gives the catalog entry of the store for it. */
+    const publish = async (overrides: Partial<PluginManifest> = {}, url = ONE): Promise<StoreCatalogItem> => {
+      module.manifest = manifestOf(overrides);
+      published[url] = [{ ...module.manifest, entry: 'demo.js', sha256: await sha256Hex(code) }];
+      const { items } = await store.refreshCatalog(host.getPlugins());
+      return items.find(item => item.manifest.id === module.manifest.id)!;
+    };
+    const asked: PluginConsentRequest[] = [];
+    const answer = (value: boolean) => ({ confirm: async (request: PluginConsentRequest) => (asked.push(request), value) });
+    return { module, seen, host, store, publish, asked, accept: answer(true), refuse: answer(false) };
+  }
+  const zipOf = (manifest: PluginManifest) => {
+    const zip = buildZip([
+      { name: 'manifest.json', data: JSON.stringify(manifest) },
+      { name: 'index.js', data: code },
+    ]);
+    return { name: 'demo.zip', arrayBuffer: async () => zip.slice().buffer };
+  };
+  const script = { name: 'demo.js', arrayBuffer: async () => code.slice().buffer };
+
+  it('loads nothing when the user refuses, and installs nothing', async () => {
+    const { seen, host, store, publish, asked, refuse } = setUp();
+    const item = await publish();
+    await assert.rejects(() => store.installFromCatalog(item, host, refuse), PluginConsentError);
+    await assert.rejects(() => store.installFromLocalFile(zipOf(manifestOf()), host, refuse), PluginConsentError);
+    await assert.rejects(() => store.installFromLocalFile(script, host, refuse), PluginConsentError);
+    assert.deepEqual(seen, { loads: 0, activations: 0 });
+    assert.deepEqual(host.getPlugins(), []);
+
+    const [catalog, zip, js] = asked;
+    assert.deepEqual([catalog.registryUrl, catalog.fileName, catalog.verified, catalog.manifest?.name], [ONE, undefined, true, 'Demo']);
+    assert.deepEqual([zip.registryUrl, zip.fileName, zip.verified, zip.manifest?.name], [undefined, 'demo.zip', false, 'Demo']);
+    // Nothing is known of a lone module before it runs.
+    assert.deepEqual([js.fileName, js.verified, js.manifest], ['demo.js', false, undefined]);
+    assert.deepEqual(
+      asked.map(request => [request.installed, request.newPermissions]),
+      [
+        [undefined, ['network']],
+        [undefined, ['network']],
+        [undefined, []],
+      ],
+    );
+  });
+
+  it('asks only once the code is the one the registry announces and can run here', async () => {
+    const { seen, host, store, publish, asked, accept } = setUp();
+    const item = await publish();
+    const altered = { ...item, manifest: { ...item.manifest, sha256: '0'.repeat(64) } };
+    await assert.rejects(() => store.installFromCatalog(altered, host, accept), PluginIntegrityError);
+    await assert.rejects(
+      () => store.installFromLocalFile(zipOf(manifestOf({ minCoreVersion: '9.0.0' })), host, accept),
+      PluginValidationError,
+    );
+    assert.deepEqual([asked.length, seen.loads], [0, 0]);
+  });
+
+  it('asks again for an update with a new permission or from another source, and only then', async () => {
+    const { host, store, publish, asked, accept, refuse } = setUp();
+    await store.installFromCatalog(await publish(), host, accept);
+    assert.equal(asked.length, 1);
+
+    await store.installFromCatalog(await publish({ version: '1.1.0' }), host, refuse);
+    await store.installFromCatalog(await publish({ version: '1.2.0', permissions: [] }), host, refuse);
+    assert.deepEqual([asked.length, host.getPlugin('demo')?.manifest.version], [1, '1.2.0']);
+
+    const wider = await publish({ version: '1.3.0', permissions: ['network', 'storage'] });
+    await assert.rejects(() => store.installFromCatalog(wider, host, refuse), PluginConsentError);
+    assert.deepEqual(asked.at(-1)?.newPermissions, ['network', 'storage']);
+    assert.equal(asked.at(-1)?.sourceChanged, false);
+    assert.equal(asked.at(-1)?.installed?.manifest.version, '1.2.0');
+    assert.equal(host.getPlugin('demo')?.manifest.version, '1.2.0');
+
+    // The same permissions, announced by another registry.
+    await store.removeRegistryUrl(ONE);
+    const elsewhere = await publish({ version: '1.4.0', permissions: [] }, TWO);
+    await assert.rejects(() => store.installFromCatalog(elsewhere, host, refuse), PluginConsentError);
+    assert.deepEqual([asked.at(-1)?.sourceChanged, asked.at(-1)?.newPermissions], [true, []]);
+    await store.installFromCatalog(elsewhere, host, accept);
+    assert.equal(host.getPlugin('demo')?.registryUrl, TWO);
+
+    // A file does not say where it comes from: it always asks.
+    const count = asked.length;
+    await store.installFromLocalFile(zipOf(manifestOf({ permissions: [] })), host, accept);
+    assert.equal(asked.length, count + 1);
+    assert.deepEqual([host.getPlugin('demo')?.origin, host.getPlugin('demo')?.registryUrl], ['local', undefined]);
+  });
+
+  it('refuses code which declares more permissions than announced, with or without a consent function', async () => {
+    const { module, seen, host, store, publish, accept } = setUp();
+    const item = await publish();
+    module.manifest = manifestOf({ permissions: ['network', 'storage'] });
+    for (const options of [accept, undefined]) {
+      await assert.rejects(() => store.installFromCatalog(item, host, options), /did not announce.*storage/);
+      await assert.rejects(() => store.installFromLocalFile(zipOf(manifestOf()), host, options), /did not announce.*storage/);
+    }
+    assert.equal(seen.activations, 0);
+    // Fewer is fine.
+    module.manifest = manifestOf({ permissions: [] });
+    assert.equal((await store.installFromCatalog(item, host)).status, 'active');
+  });
+
+  it('remembers the registry of a plugin at the next start, and says when a version comes from another one', async () => {
+    const storageBackend = createMemoryPluginStorage();
+    const first = setUp(storageBackend);
+    await first.publish({ version: '2.0.0' }, TWO);
+    await first.store.removeRegistryUrl(ONE);
+    await first.store.installFromCatalog(first.store.buildCatalogItems()[0], first.host);
+
+    const { host, publish } = setUp(storageBackend);
+    await host.restore();
+    assert.equal(host.getPlugin('demo')?.registryUrl, TWO);
+
+    // The first registry of the list has a newer version, but the plugin is not one of its own.
+    const other = await publish({ version: '3.0.0' }, ONE);
+    assert.deepEqual([other.registryUrl, other.updateAvailable, other.sourceChanged], [ONE, true, true]);
+    const own = await publish({ version: '2.1.0' }, TWO);
+    assert.deepEqual([own.registryUrl, own.manifest.version, own.sourceChanged], [TWO, '2.1.0', undefined]);
+  });
+
+  it('gives up on a download which does not end', { timeout: 2000 }, async () => {
+    const { host, publish } = setUp();
+    const item = await publish();
+    const signals: AbortSignal[] = [];
+    for (const answer of [
+      () => new Promise<Response>(() => {}),
+      async () => ({ ok: true, status: 200, arrayBuffer: () => new Promise(() => {}) }) as unknown as Response,
+    ]) {
+      const store = new PluginStore({
+        coreVersion: '0.1.0',
+        storageBackend: createMemoryPluginStorage(),
+        downloadTimeoutMs: 30,
+        fetcher: ((_url, init) => (signals.push(init!.signal!), answer())) as typeof fetch,
+      });
+      await assert.rejects(() => store.installFromCatalog(item, host), /download.*No answer after 0.03 s/);
+    }
+    assert.ok(signals.length === 2 && signals.every(signal => signal.aborted));
   });
 });

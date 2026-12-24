@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateRawSync } from 'node:zlib';
-import { callPlayer, setupHarness } from './helpers.mjs';
+import { acceptPlugin, callPlayer, setupHarness } from './helpers.mjs';
 
 const harness = setupHarness();
 
@@ -84,6 +84,7 @@ function importZip(page, buffer) {
 }
 
 async function assertImportedAndActive(page) {
+  await acceptPlugin(page);
   await page.getByText(`Imported "${manifest.name}" v${manifest.version}`).first().waitFor();
   await page.locator('mp-store .mp-store__card', { hasText: manifest.name }).waitFor();
   assert.equal(await page.evaluate(() => window.__zipPluginActivations), 1);

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { callPlayer, setupHarness, waitFor, waitForPlayer, waitForState } from './helpers.mjs';
+import { acceptPlugin, callPlayer, setupHarness, waitFor, waitForPlayer, waitForState } from './helpers.mjs';
 
 const harness = setupHarness();
 
@@ -97,6 +97,7 @@ async function importPlugin(page, id, options = {}) {
     .locator('mp-store input[type="file"]')
     .first()
     .setInputFiles({ name: `${id}.js`, mimeType: 'text/javascript', buffer: Buffer.from(pluginSource(id, options)) });
+  await acceptPlugin(page);
 }
 
 const toast = (page, text) => page.locator('mplay3r-app .ds-toaster__message', { hasText: text }).first().waitFor({ state: 'attached' });
@@ -541,6 +542,7 @@ test('an update keeps a plugin disabled, and a failed one brings the old version
   const { page } = await harness.open(t, { github });
   await openStore(page);
   await card(page, 'updated').getByRole('button', { name: 'Install', exact: true }).click();
+  await acceptPlugin(page);
   await toast(page, 'SHA-256 verified');
   await callPlayer(page, 'disablePlugin', ['updated']);
 

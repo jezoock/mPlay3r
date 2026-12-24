@@ -6,3 +6,5 @@ export * from './registry';
 export * from './local-archive';
 export * from './host';
 export * from './store';
+export { PluginConsentError } from './install';
+export type { PluginConsentRequest, StoreInstallOptions } from './install';

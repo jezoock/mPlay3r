@@ -41,8 +41,27 @@
 
 - Custom URI scheme protocol `mplay3r://` (`http://mplay3r.localhost/` on Windows WebView2) with HTTP `206 Partial Content` byte-range chunking (512 KB chunks) so large lossless FLAC files stream smoothly with flat RAM usage.
 - On Linux, WebKitGTK hands audio to GStreamer, which does not know `mplay3r://`. Local files go through an HTTP server bound to `127.0.0.1` (`local_media.rs`): random port, random token renewed at each launch, exact `Host`, same `AllowedPaths` allowlist.
-- Strict path allowlist (`AllowedPaths`): only files explicitly opened via OS dialogs or restored from saved user playlists are served.
+- Only the files in `AllowedPaths` are served: those opened since the start through an OS dialog, or by path if the user chose them one day.
+- `authorized-paths.json` (`audio_grants.rs`), next to `state.json`, lists the files the user chose: in a dialog, in a folder, or cited by a playlist they opened. The page cannot write it. At start, before the page loads, it takes the paths of the saved playlist, unless the page put in it a file the user never chose. This covers the first start after an update, and a list which was lost. A missing file (unplugged disk) keeps its place.
+- Sharing folders on the network and writing tags in a file ask in a native window first (`confirm.rs`), which shows the real paths. An agreement lasts until the application closes. After a refusal, no window opens for 10 seconds, then twice as long each time, up to 10 minutes.
 - Portable mode auto-detection (`portable.flag`, adjacent `data/` folder, or `MPLAY3R_PORTABLE=1`): writes all state into `./data/state.json` next to the binary.
+
+---
+
+## Trust in plugins
+
+A plugin is JavaScript loaded in the page of the player. **Permissions do not isolate it.** They describe what it means to do, and limit the API it receives (`ctx`): without `playback-control`, `ctx.player.play()` throws; without `track-metadata`, tracks come without the path of local files. Nothing stops the code from going around this API: it can read the page and its storage, use `fetch`, and call the commands of the desktop application.
+
+What protects the user is therefore their choice, and what they are told:
+
+- `<mp-store>` shows the source of a plugin, its verification and its permissions **before** loading it, since loading a module runs it. It asks again when an update wants more permissions, or comes from another registry than the installed version. The permissions of a lone `.js` file are only known by running it, which the window says.
+- SHA-256 proves that the code is the one the registry announces. It says nothing about what this code does.
+- Code which declares more permissions than its registry announced is refused. It has run once by then.
+- On desktop, the most sensitive commands ask in a native window, which the page cannot answer.
+
+A host page which uses `PluginStore` itself is not asked anything, unless it gives a `confirm` function to `installFromCatalog` and `installFromLocalFile`.
+
+Two fields of the manifest are only informative. `runtime` says where a plugin is useful, and is not checked. `local-server` announces that it uses the LAN sharing of the desktop application, and gives access to no function of `ctx`.
 
 ---
 

@@ -1,3 +1,5 @@
+mod audio_grants;
+mod confirm;
 mod lan_server;
 #[cfg(target_os = "linux")]
 mod local_media;
@@ -5,6 +7,8 @@ mod portable;
 mod streaming;
 mod tags;
 
+use audio_grants::AudioGrants;
+use confirm::Confirmations;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -12,12 +16,12 @@ use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
-/// Security allowlist of canonical audio paths explicitly selected by the user.
+/// Canonical audio paths opened since the start, which can be played and tagged. `AudioGrants` tells which ones can be.
 struct AllowedPaths(Mutex<HashSet<PathBuf>>);
 
 /// Plays local files on Linux. Empty when the server could not start.
@@ -88,6 +92,8 @@ impl SerialQueue {
 struct CommandQueues {
     state: SerialQueue,
     files: SerialQueue,
+    /// Apart from the files: it may wait for the answer of the user, like the LAN commands.
+    tags: SerialQueue,
     lan: SerialQueue,
 }
 
@@ -96,6 +102,7 @@ impl CommandQueues {
         Self {
             state: SerialQueue::new(),
             files: SerialQueue::new(),
+            tags: SerialQueue::new(),
             lan: SerialQueue::new(),
         }
     }
@@ -103,7 +110,8 @@ impl CommandQueues {
     fn for_command(&self, command: &str) -> Option<&SerialQueue> {
         match command {
             "load_persisted_state" | "save_persisted_state" => Some(&self.state),
-            "resolve_audio_paths" | "write_audio_tags" => Some(&self.files),
+            "resolve_audio_paths" => Some(&self.files),
+            "write_audio_tags" => Some(&self.tags),
             "start_lan_share_server" | "stop_lan_share_server" | "get_lan_share_status" => {
                 Some(&self.lan)
             }
@@ -111,10 +119,15 @@ impl CommandQueues {
         }
     }
 
-    /// Lets pending writes reach the disk before the process exits.
-    fn flush_writes(&self) {
+    /// Lets pending writes reach the disk before the process exits. Without an answer of the user, tags are not written:
+    /// there is nothing to wait for.
+    fn flush_writes(&self, confirmations: &confirm::Confirmations) {
         self.state.flush(EXIT_FLUSH_TIMEOUT);
+        let deadline = Instant::now() + EXIT_FLUSH_TIMEOUT;
         self.files.flush(EXIT_FLUSH_TIMEOUT);
+        if !confirmations.is_waiting() {
+            self.tags.flush(deadline.saturating_duration_since(Instant::now()));
+        }
     }
 }
 
@@ -193,6 +206,30 @@ fn authorize_audio_path(path: &Path, allowlist: &AllowedPaths) -> Option<Desktop
     })
 }
 
+/// Opens files the user has just chosen, and remembers them for the next starts.
+fn open_chosen_files(
+    paths: impl IntoIterator<Item = PathBuf>,
+    allowlist: &AllowedPaths,
+    grants: &AudioGrants,
+) -> Vec<DesktopAudioFile> {
+    let files: Vec<_> = paths
+        .into_iter()
+        .filter_map(|path| authorize_audio_path(&path, allowlist))
+        .collect();
+    grants.add(files.iter().map(|file| file.path.clone()));
+    files
+}
+
+/// Opens files the page asks for by path: only those the user chose one day, under this name or their real one.
+fn open_granted_files(paths: Vec<String>, allowlist: &AllowedPaths, grants: &AudioGrants) -> Vec<DesktopAudioFile> {
+    let granted = paths.into_iter().map(PathBuf::from).filter(|path| {
+        grants.contains(&path.to_string_lossy())
+            || fs::canonicalize(path).is_ok_and(|real| grants.contains(&path_for_js(&real)))
+    });
+    // The page keeps the real path it receives, and will ask for it next time.
+    open_chosen_files(granted, allowlist, grants)
+}
+
 fn file_path_to_pathbuf(fp: FilePath) -> Option<PathBuf> {
     fp.into_path().ok()
 }
@@ -211,6 +248,7 @@ fn get_app_info(storage: State<'_, AppStorageState>) -> DesktopAppInfo {
 async fn pick_audio_files(
     app: tauri::AppHandle,
     allowlist: State<'_, AllowedPaths>,
+    grants: State<'_, AudioGrants>,
 ) -> Result<Vec<DesktopAudioFile>, String> {
     let picked = app
         .dialog()
@@ -222,17 +260,15 @@ async fn pick_audio_files(
         return Ok(Vec::new());
     };
 
-    Ok(paths
-        .into_iter()
-        .filter_map(file_path_to_pathbuf)
-        .filter_map(|p| authorize_audio_path(&p, &allowlist))
-        .collect())
+    let paths = paths.into_iter().filter_map(file_path_to_pathbuf);
+    Ok(open_chosen_files(paths, &allowlist, &grants))
 }
 
 #[tauri::command]
 async fn pick_audio_folder(
     app: tauri::AppHandle,
     allowlist: State<'_, AllowedPaths>,
+    grants: State<'_, AudioGrants>,
 ) -> Result<Vec<DesktopAudioFile>, String> {
     let Some(folder) = app
         .dialog()
@@ -245,18 +281,16 @@ async fn pick_audio_folder(
 
     let mut found = Vec::new();
     streaming::scan_folder_recursive(&folder, &mut found);
-    Ok(found
-        .into_iter()
-        .filter_map(|p| authorize_audio_path(&p, &allowlist))
-        .collect())
+    Ok(open_chosen_files(found, &allowlist, &grants))
 }
 
 #[tauri::command]
-fn resolve_audio_paths(paths: Vec<String>, allowlist: State<'_, AllowedPaths>) -> Vec<DesktopAudioFile> {
-    paths
-        .into_iter()
-        .filter_map(|raw| authorize_audio_path(Path::new(&raw), &allowlist))
-        .collect()
+fn resolve_audio_paths(
+    paths: Vec<String>,
+    allowlist: State<'_, AllowedPaths>,
+    grants: State<'_, AudioGrants>,
+) -> Vec<DesktopAudioFile> {
+    open_granted_files(paths, &allowlist, &grants)
 }
 
 /// Windows-1252 characters for bytes `0x80..=0x9F`; every other byte equals its Unicode code point.
@@ -309,8 +343,19 @@ fn read_playlist_file(path: &Path) -> Result<PlaylistFilePayload, String> {
     Ok(PlaylistFilePayload { name, content, dir })
 }
 
+/// Reads a playlist the user has just chosen. The page then asks for the files it cites.
+fn open_playlist(path: &Path, grants: &AudioGrants) -> Result<PlaylistFilePayload, String> {
+    let playlist = read_playlist_file(path)?;
+    let cited = audio_grants::playlist_paths(&playlist.name, &playlist.content, &playlist.dir);
+    grants.add(cited.into_iter().flat_map(audio_grants::names_of));
+    Ok(playlist)
+}
+
 #[tauri::command]
-async fn pick_playlist_file(app: tauri::AppHandle) -> Result<Option<PlaylistFilePayload>, String> {
+async fn pick_playlist_file(
+    app: tauri::AppHandle,
+    grants: State<'_, AudioGrants>,
+) -> Result<Option<PlaylistFilePayload>, String> {
     let Some(path) = app
         .dialog()
         .file()
@@ -321,7 +366,7 @@ async fn pick_playlist_file(app: tauri::AppHandle) -> Result<Option<PlaylistFile
         return Ok(None);
     };
 
-    read_playlist_file(&path).map(Some)
+    open_playlist(&path, &grants).map(Some)
 }
 
 #[tauri::command]
@@ -329,6 +374,7 @@ async fn save_playlist_file(
     app: tauri::AppHandle,
     content: String,
     default_name: String,
+    grants: State<'_, AudioGrants>,
 ) -> Result<bool, String> {
     let Some(dest) = app
         .dialog()
@@ -341,6 +387,9 @@ async fn save_playlist_file(
         return Ok(false);
     };
 
+    if grants.is_own_file(&dest) {
+        return Err("This file belongs to mPlay3r: choose another name.".to_string());
+    }
     fs::write(dest, content).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -353,21 +402,26 @@ fn load_persisted_state(storage: State<'_, AppStorageState>) -> Option<String> {
 }
 
 #[tauri::command]
-fn save_persisted_state(storage: State<'_, AppStorageState>, json: String) -> bool {
+fn save_persisted_state(storage: State<'_, AppStorageState>, grants: State<'_, AudioGrants>, json: String) -> bool {
     // Saved tracks carry their address. It is never reused, but the token in it must not reach the disk.
     #[cfg(target_os = "linux")]
     let json = match LOCAL_MEDIA.get() {
         Some(server) => server.redact(&json),
         None => json,
     };
-    portable::write_state_file(&storage.data_dir, &json).is_ok()
+    portable::write_state_file(&storage.data_dir, &grants.state_to_save(json)).is_ok()
 }
 
 #[tauri::command]
 fn start_lan_share_server(
-    config: lan_server::LanShareServerOptions,
+    window: tauri::Window,
+    mut config: lan_server::LanShareServerOptions,
     manager: State<'_, lan_server::LanServerManager>,
+    confirmations: State<'_, Confirmations>,
 ) -> Result<lan_server::LanShareServerStatus, String> {
+    let ask = |question| confirm::ask_in_window(&window, question);
+    // From here on, the folders are the ones shown to the user, not the paths given by the page.
+    config.config.shared_folders = confirmations.allow_shared_folders(&config.config.shared_folders, &ask)?;
     manager.start(config)
 }
 
@@ -398,13 +452,40 @@ fn write_audio_tags_authorized(
     Ok(result)
 }
 
+/// Asks the user before the first change of a file. The checks come first: nothing is asked for a refused file.
+fn write_audio_tags_confirmed(
+    raw_path: &Path,
+    patch: &tags::AudioTagPatch,
+    allowlist: &AllowedPaths,
+    confirmations: &Confirmations,
+    ask: &dyn Fn(confirm::Question) -> confirm::Answer,
+) -> Result<tags::WriteAudioTagsResult, String> {
+    let canonical = fs::canonicalize(raw_path)
+        .map_err(|_| "Audio file not found or inaccessible.".to_string())?;
+    if !is_path_authorized(&canonical, allowlist) {
+        return Err("Access denied: file is not in the authorized audio allowlist.".to_string());
+    }
+    if !tags::is_mp3_path(&canonical) {
+        return Err("ID3v2 tag writing currently supports MP3 files only.".to_string());
+    }
+    confirmations.allow_tags(&canonical, patch, ask)?;
+    // The file shown to the user, even if its path leads elsewhere now.
+    if !fs::canonicalize(&canonical).is_ok_and(|real| real == canonical) {
+        return Err("The file has changed: try again.".to_string());
+    }
+    write_audio_tags_authorized(&canonical, patch, allowlist)
+}
+
 #[tauri::command]
 fn write_audio_tags(
+    window: tauri::Window,
     path: String,
     tags: crate::tags::AudioTagPatch,
     allowlist: State<'_, AllowedPaths>,
+    confirmations: State<'_, Confirmations>,
 ) -> Result<crate::tags::WriteAudioTagsResult, String> {
-    write_audio_tags_authorized(Path::new(&path), &tags, &allowlist)
+    let ask = |question| confirm::ask_in_window(&window, question);
+    write_audio_tags_confirmed(Path::new(&path), &tags, &allowlist, &confirmations, &ask)
 }
 
 fn clamp_window_dimensions(width: f64, height: f64) -> (f64, f64) {
@@ -595,10 +676,11 @@ pub fn run() {
         window_resize_to_content
     ];
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AllowedPaths(Mutex::new(HashSet::new())))
         .manage(lan_server::LanServerManager::default())
+        .manage(Confirmations::default())
         .register_asynchronous_uri_scheme_protocol("mplay3r", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -608,16 +690,6 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "linux")]
             start_local_media_server(app);
-            let exe_dir = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(Path::to_path_buf));
-            let config_dir = app.path().app_config_dir().ok();
-            let (is_portable, data_dir) =
-                portable::resolve_data_dir(exe_dir.as_deref(), config_dir.as_deref());
-            app.manage(AppStorageState {
-                is_portable,
-                data_dir,
-            });
             Ok(())
         })
         // Runs on the main thread in the order JavaScript issued the calls, which the queues preserve.
@@ -631,12 +703,25 @@ pub fn run() {
             None => commands(invoke),
         })
         .build(tauri::generate_context!())
-        .expect("error while running mPlay3r desktop application")
-        .run(move |_app, event| {
-            if let tauri::RunEvent::Exit = event {
-                exit_queues.flush_writes();
-            }
-        });
+        .expect("error while running mPlay3r desktop application");
+
+    // The window opens in `run`: nothing of the page can write in the folder before it has been read.
+    open_data_dir(&app);
+    app.run(move |app, event| {
+        if let tauri::RunEvent::Exit = event {
+            exit_queues.flush_writes(&app.state::<Confirmations>());
+        }
+    });
+}
+
+fn open_data_dir(app: &tauri::App) {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let config_dir = app.path().app_config_dir().ok();
+    let (is_portable, data_dir) = portable::resolve_data_dir(exe_dir.as_deref(), config_dir.as_deref());
+    app.manage(AudioGrants::open(&data_dir));
+    app.manage(AppStorageState { is_portable, data_dir });
 }
 
 #[cfg(test)]
@@ -736,6 +821,65 @@ mod tests {
         assert_eq!(decoded.album.as_deref(), Some("Discovery"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tags_are_written_only_in_the_file_shown_to_the_user() {
+        let dir = temp_dir("tag_confirmation");
+        let (mp3, wav) = (dir.join("song.mp3"), dir.join("song.wav"));
+        let original = b"\xff\xfb\x90\x00AUDIO";
+        fs::write(&mp3, original).unwrap();
+        fs::write(&wav, b"RIFF").unwrap();
+        let allowlist = AllowedPaths(Mutex::new(HashSet::new()));
+        let patch = tags::AudioTagPatch { title: Some("New".to_string()), artist: None, album: None };
+        let questions = Mutex::new(0);
+        let write = |file: &Path, answer: confirm::Answer| {
+            write_audio_tags_confirmed(file, &patch, &allowlist, &Confirmations::default(), &|_| {
+                *questions.lock().unwrap() += 1;
+                answer
+            })
+        };
+
+        // Nothing to ask about a file which cannot be changed.
+        assert!(write(&mp3, confirm::Answer::Accept).unwrap_err().contains("Access denied"));
+        authorize_audio_path(&wav, &allowlist).unwrap();
+        assert!(write(&wav, confirm::Answer::Accept).unwrap_err().contains("MP3 files only"));
+        assert_eq!(*questions.lock().unwrap(), 0);
+
+        authorize_audio_path(&mp3, &allowlist).unwrap();
+        assert!(write(&mp3, confirm::Answer::Refuse).is_err());
+        assert_eq!(fs::read(&mp3).unwrap(), original);
+        assert_eq!(write(&mp3, confirm::Answer::Accept).unwrap().updated_frames, ["TIT2"]);
+        assert_eq!(*questions.lock().unwrap(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unanswered_question_delays_neither_the_other_commands_nor_the_exit() {
+        let queues = CommandQueues::new();
+        let confirmations = Arc::new(Confirmations::default());
+        let (opened, wait_open) = mpsc::channel();
+        let (close, wait_close) = mpsc::channel::<()>();
+        let asking = Arc::clone(&confirmations);
+        queues.for_command("write_audio_tags").unwrap().push(move || {
+            let patch = tags::AudioTagPatch { title: Some("New".to_string()), artist: None, album: None };
+            let _ = asking.allow_tags(Path::new("/a.mp3"), &patch, &|_| {
+                opened.send(()).unwrap();
+                let _ = wait_close.recv();
+                confirm::Answer::Refuse
+            });
+        });
+        wait_open.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        for command in ["resolve_audio_paths", "save_persisted_state"] {
+            let (done, wait) = mpsc::channel();
+            queues.for_command(command).unwrap().push(move || done.send(()).unwrap());
+            wait.recv_timeout(Duration::from_secs(5)).expect(command);
+        }
+        let start = Instant::now();
+        queues.flush_writes(&confirmations);
+        assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+        drop(close);
     }
 
     fn read_playlist_bytes(name: &str, bytes: &[u8]) -> Result<String, String> {

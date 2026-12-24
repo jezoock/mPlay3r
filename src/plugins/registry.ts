@@ -1,4 +1,4 @@
-import type { PluginCategory, PluginManifest } from './types';
+import type { InstalledPluginRecord, PluginCategory, PluginManifest } from './types';
 import { validatePluginManifest } from './validation';
 
 /** Default official community addons registry hosted on jezoock/mPlay3r-addons. */
@@ -26,6 +26,8 @@ export interface StoreCatalogItem {
   installedVersion?: string;
   updateAvailable: boolean;
   status: 'available' | 'active' | 'disabled' | 'error';
+  /** The installed plugin comes from elsewhere, or its source is not known. */
+  sourceChanged?: boolean;
 }
 
 export interface StoreCatalogFilter {
@@ -48,6 +50,14 @@ export function isAllowedRemoteUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Where a plugin comes from, for the user. A registry is named by its address: the name it gives itself proves nothing. */
+export function describePluginSource({ registryUrl, origin }: Pick<InstalledPluginRecord, 'registryUrl' | 'origin'>): string {
+  if (registryUrl) {
+    return registryUrl === DEFAULT_PLUGIN_REGISTRY_URL ? 'Official (mPlay3r-addons)' : registryUrl;
+  }
+  return origin === 'local' ? 'a file' : origin === 'host' ? 'this page' : 'an unknown source';
 }
 
 /** Resolves a plugin's `entry` path relative to its registry JSON URL and enforces safe HTTP(S) schemes. */

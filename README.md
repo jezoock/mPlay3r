@@ -32,7 +32,9 @@ One tiny codebase produces:
 ## Project Status
 
 - **Phase 1 (completed)**: Base player without plugins or scraping — transport, playlist, 10-band EQ, minimalist theme with 5 color palettes, Web/PWA + Embeddable Web Component + Tauri v2 Desktop (portable & installable).
-- **Phase 2 (completed)**: Sandboxed Plugin SDK (`mplay3r/plugin-sdk`), lazy-loaded `<mp-store>` with cryptographic SHA-256 verification, and 10 official addons in `jezoock/mPlay3r-addons`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Phase 2 (completed)**: Plugin SDK (`mplay3r/plugin-sdk`) with declared permissions, lazy-loaded `<mp-store>` with cryptographic SHA-256 verification, and 10 official addons in `jezoock/mPlay3r-addons`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+> **Only install plugins you trust.** A permission describes what a plugin may ask of the API mPlay3r gives it. It does not isolate its code, which runs in the same page as the player and can do all the page can. See [Trust in plugins](docs/ARCHITECTURE.md#trust-in-plugins).
 
 ---
 

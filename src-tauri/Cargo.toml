@@ -1,6 +1,12 @@
+[workspace]
+members = ["plugin"]
+
+[workspace.package]
+version = "0.2.0"
+
 [package]
 name = "mplay3r"
-version = "0.2.0"
+version.workspace = true
 description = "mPlay3r — Lightweight Winamp-inspired audio player"
 authors = ["jezoock"]
 license = "PolyForm-Noncommercial-1.0.0"
@@ -14,11 +20,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-percent-encoding = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-mplay3r = { path = "plugin" }
 
 # Aggressive size-focused release profile to keep standalone/portable binaries minimal.
 [profile.release]

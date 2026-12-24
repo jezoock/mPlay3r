@@ -568,7 +568,7 @@ mod tests {
     #[test]
     fn the_cited_files_are_those_the_page_asks_for() {
         let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/playlist-paths.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/fixtures/playlist-paths.json")).unwrap();
         for case in cases["cases"].as_array().unwrap() {
             let text = |key: &str| case[key].as_str().unwrap();
             let granted = playlist_paths(text("file"), text("content"), text("dir"));

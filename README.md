@@ -7,7 +7,7 @@ One tiny codebase produces:
 - **Standalone Web App / PWA** (`www/`)
 - **Embeddable Web Component** (`<mplay3r-app>`, usable in any HTML, React, Vue, or Angular app)
 - **Portable Desktop Binary** (single executable + `portable.flag` / `./data/`)
-- **Installable Desktop App** (NSIS/MSI on Windows, AppImage/Deb on Linux, DMG on macOS)
+- **Installable Desktop App** (NSIS/MSI on Windows, AppImage/Deb on Linux, one DMG for Apple silicon and Intel Macs)
 
 ---
 

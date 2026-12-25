@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Intel Macs**: the macOS application now runs on Intel Macs too. One installer, `mPlay3r_<version>_universal.dmg`, replaces the one for Apple silicon only.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

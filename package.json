@@ -1,6 +1,6 @@
 {
   "name": "mplay3r",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Lightweight Winamp-inspired music player built with StencilJS, dot-stash and Tauri v2 — web, embeddable custom element, portable and installable desktop.",
   "keywords": [
     "audio-player",

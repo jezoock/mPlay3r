@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+  # Started by hand, it builds everything and publishes nothing.
   workflow_dispatch:
 
 permissions:
@@ -28,7 +29,7 @@ jobs:
           npm test
       - name: Package Web/PWA & Embed archives with SHA-256 checksums
         run: |
-          VERSION="${GITHUB_REF_NAME:-v$(node -p "require('./package.json').version")}"
+          VERSION="v$(node -p "require('./package.json').version")"
           mkdir -p release-assets
           tar -czf "release-assets/mPlay3r-web-pwa-${VERSION}.tar.gz" -C www .
           tar -czf "release-assets/mPlay3r-embed-${VERSION}.tar.gz" dist loader package.json README.md LICENSE CHANGELOG.md
@@ -67,8 +68,10 @@ jobs:
             args: ''
           - platform: windows-latest
             args: ''
+          # One application for Apple silicon and Intel Macs.
           - platform: macos-latest
-            args: ''
+            args: '--target universal-apple-darwin'
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -76,6 +79,8 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -94,17 +99,28 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPIMAGE_EXTRACT_AND_RUN: '1'
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'mPlay3r ${{ github.ref_name }}'
+          # Without these two names, the action publishes nothing.
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('mPlay3r {0}', github.ref_name) || '' }}
           releaseBody: 'Portable, installable, and web builds of mPlay3r. See CHANGELOG.md for details.'
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+      - name: Check that the macOS application is for Apple silicon and Intel
+        if: matrix.platform == 'macos-latest'
+        run: lipo src-tauri/target/universal-apple-darwin/release/bundle/macos/mPlay3r.app/Contents/MacOS/mplay3r -verify_arch arm64 x86_64
+      - name: Keep the macOS installer with the run
+        if: matrix.platform == 'macos-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mPlay3r-macos
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
       - name: Package Windows standalone portable zip
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v0.1.0" }
+          $ver = "v" + (node -p "require('./package.json').version")
           New-Item -ItemType Directory -Force -Path portable-stage | Out-Null
           Copy-Item src-tauri/target/release/mplay3r.exe portable-stage/mPlay3r.exe
           New-Item -ItemType File -Force -Path portable-stage/portable.flag | Out-Null

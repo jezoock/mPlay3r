@@ -38,5 +38,7 @@ describe('Release Readiness & GitHub Pages Workflow', () => {
     assert.ok(releaseYml.includes('SHA256SUMS-web-'));
     assert.ok(releaseYml.includes('mPlay3r-windows-portable-'));
     assert.ok(releaseYml.includes('--notes-file CHANGELOG.md'));
+    assert.ok(releaseYml.includes("args: '--target universal-apple-darwin'"), 'the macOS application must run on Intel Macs too');
+    assert.match(releaseYml, /tagName: \$\{\{ startsWith\(github\.ref, 'refs\/tags\/v'\)/, 'a run started by hand must not publish');
   });
 });

@@ -76,6 +76,14 @@ npm run desktop:build   # Builds portable binary + OS installers
 
 **Portable mode**: place an empty `portable.flag` file (or a `data/` folder) next to the compiled `mPlay3r` binary (or set `MPLAY3R_PORTABLE=1`). All settings and playlists stay inside `./data/state.json`.
 
+**First opening on macOS**: Apple has not checked the application, so macOS blocks it the first time, with the message _"mPlay3r" Not Opened_.
+
+1. Click **Done**, not _Move to Trash_.
+2. Within the hour, open **System Settings → Privacy & Security** and scroll down to **Security**.
+3. Next to _"mPlay3r" was blocked to protect your Mac_, click **Open Anyway**, then confirm.
+
+Only do this for a file downloaded from the [releases](https://github.com/jezoock/mPlay3r/releases) of this repository. Apple describes these steps in [Safely open apps on your Mac](https://support.apple.com/102445).
+
 ---
 
 ## Embedding `<mplay3r-app>` in Any Web App
